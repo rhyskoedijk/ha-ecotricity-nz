@@ -48,6 +48,7 @@ from .const import (
     ISSUE_PLAN_NOT_FOUND,
     ISSUE_TOU_CHART,
     LOGGER,
+    LOGIN_REJECTED_GRACE,
     PRICING_CHECK_INTERVAL,
     PRICING_FETCH_INTERVAL,
     PRICING_MISSING_CHART_RETRIES,
@@ -924,6 +925,8 @@ class ConsumptionCoordinator(DataUpdateCoordinator[ConsumptionSummary]):
         self._import_requested = False
         # Set while waiting for the portal's next data, with the latest data and when it was read.
         self._waiting_since: tuple[datetime | None, datetime] | None = None
+        # When the portal started rejecting the login, while it still is.
+        self._rejected_since: datetime | None = None
 
     @property
     def icp(self) -> str:
@@ -940,13 +943,12 @@ class ConsumptionCoordinator(DataUpdateCoordinator[ConsumptionSummary]):
         requested, self._import_requested = self._import_requested, False
         try:
             indicator = await self._portal.async_get_indicator()
+            self._rejected_since = None
             if not requested and self.data is not None and self._still_waiting(indicator):
                 return replace(self.data, indicator=indicator, hours_imported=0)
             summary = await self._async_import(indicator)
         except AuthError as err:
-            raise ConfigEntryAuthFailed(
-                translation_domain=DOMAIN, translation_key="invalid_auth"
-            ) from err
+            raise self._login_rejected() from err
         except EcotricityError as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
@@ -961,6 +963,24 @@ class ConsumptionCoordinator(DataUpdateCoordinator[ConsumptionSummary]):
             self._waiting_since = (indicator.data_end, dt_util.utcnow())
             self.update_interval = CONSUMPTION_RECHECK_INTERVAL
         return summary
+
+    def _login_rejected(self) -> UpdateFailed | ConfigEntryAuthFailed:
+        """Return the error for a rejected login: a retry at first, reauthentication later.
+
+        The portal has refused correct logins for minutes at a time, and reauthentication stops
+        the import until the user acts, so it's only started once rejections have gone on for
+        `LOGIN_REJECTED_GRACE`. That's counted from the first rejection since the entry loaded.
+        """
+        now = dt_util.utcnow()
+        if self._rejected_since is None:
+            self._rejected_since = now
+        if now - self._rejected_since >= LOGIN_REJECTED_GRACE:
+            return ConfigEntryAuthFailed(translation_domain=DOMAIN, translation_key="invalid_auth")
+        return UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="login_rejected",
+            retry_after=RETRY_AFTER_FAILURE.total_seconds(),
+        )
 
     def _still_waiting(self, indicator: PortalIndicator) -> bool:
         """Return True while the portal has nothing new since the last import found nothing.

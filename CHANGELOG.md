@@ -5,6 +5,7 @@
 ### Bug fixes
 
 - The setup form's hint showed the ICP number with an "ICP" prefix, which the form doesn't accept. It now shows the number alone.
+- The Ecotricity portal sometimes refuses a correct login for a few minutes, and when it did, Home Assistant asked you to sign in again even though nothing was wrong. A rejected login is now retried every 30 minutes, and you're only asked to sign in again if the portal keeps rejecting it for three hours.
 
 ## 0.5.0 (2026-11-15)
 

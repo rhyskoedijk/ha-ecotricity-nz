@@ -43,7 +43,7 @@ Once the integration is set up, these can be changed under <kbd>Options</kbd> (t
 
 The **Current time-of-use chart** follows the import option for both import and export, as Ecotricity's charts add GST to both or neither. With only one of the options on, one side of the chart differs from its price sensors by the GST.
 
-To change or remove your portal login later, use <kbd>Reconfigure</kbd> on the integration. If the Ecotricity portal starts rejecting the configured login, Home Assistant will ask you to sign in again via a repair task.
+To change or remove your portal login later, use <kbd>Reconfigure</kbd> on the integration. If the Ecotricity portal keeps rejecting the configured login for three hours, Home Assistant will ask you to sign in again via a repair task. The portal sometimes refuses a correct login for a few minutes, so shorter rejections are just retried.
 
 ## Sensor Entities
 

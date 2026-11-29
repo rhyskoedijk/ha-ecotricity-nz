@@ -59,6 +59,7 @@ from custom_components.ecotricity_nz.const import (
     DOMAIN,
     FAILURE_ISSUE_THRESHOLD,
     GST_FACTOR,
+    LOGIN_REJECTED_GRACE,
     PRICING_FETCH_INTERVAL,
     PRICING_MISSING_CHART_RETRIES,
     PRICING_RETRY_INTERVAL,
@@ -1061,10 +1062,12 @@ async def test_portal_without_data_yet(
     mock_portal.async_get_half_hourly.assert_not_awaited()
 
 
-@pytest.mark.parametrize(
-    ("error", "reauth"),
-    [(AuthError("no"), True), (EcotricityConnectionError("down"), False)],
-)
+def _reauth_started(hass: HomeAssistant) -> bool:
+    flows = hass.config_entries.flow.async_progress()
+    return any(flow["context"]["source"] == "reauth" for flow in flows)
+
+
+@pytest.mark.parametrize("error", [AuthError("no"), EcotricityConnectionError("down")])
 @pytest.mark.usefixtures("mock_onboarding")
 async def test_consumption_errors(
     hass: HomeAssistant,
@@ -1072,8 +1075,8 @@ async def test_consumption_errors(
     mock_portal: MagicMock,
     freezer: FrozenDateTimeFactory,
     error: Exception,
-    reauth: bool,
 ) -> None:
+    """A failed import, even a rejected login, is retried without asking to sign in again."""
     freezer.move_to(WINTER_PEAK)
     mock_portal.async_get_indicator.side_effect = error
     await _setup(hass, portal_config_entry)
@@ -1082,8 +1085,62 @@ async def test_consumption_errors(
     assert consumption is not None
     assert not consumption.last_update_success
     assert _state(hass, "latest_day_imported") == "unavailable"
-    flows = [flow["context"]["source"] for flow in hass.config_entries.flow.async_progress()]
-    assert ("reauth" in flows) is reauth
+    assert not _reauth_started(hass)
+
+
+@pytest.mark.usefixtures("mock_onboarding")
+async def test_login_rejected_for_the_grace_period_starts_reauth(
+    hass: HomeAssistant,
+    portal_config_entry: MockConfigEntry,
+    mock_portal: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    freezer.move_to(WINTER_PEAK)
+    mock_portal.async_get_indicator.side_effect = AuthError("no")
+    await _setup(hass, portal_config_entry)
+    consumption = portal_config_entry.runtime_data.consumption
+    assert consumption is not None
+
+    freezer.tick(LOGIN_REJECTED_GRACE - timedelta(minutes=1))
+    await consumption.async_refresh()
+    await hass.async_block_till_done()
+    assert not _reauth_started(hass)
+
+    freezer.tick(timedelta(minutes=1))
+    await consumption.async_refresh()
+    await hass.async_block_till_done()
+    assert _reauth_started(hass)
+
+
+@pytest.mark.usefixtures("mock_onboarding")
+async def test_login_accepted_again_restarts_the_grace_period(
+    hass: HomeAssistant,
+    portal_config_entry: MockConfigEntry,
+    mock_portal: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """The portal refusing a correct login for a while, then again later, isn't a wrong login."""
+    freezer.move_to(WINTER_PEAK)
+    indicator = mock_portal.async_get_indicator.return_value
+    mock_portal.async_get_indicator.side_effect = AuthError("no")
+    await _setup(hass, portal_config_entry)
+    consumption = portal_config_entry.runtime_data.consumption
+    assert consumption is not None
+
+    freezer.tick(LOGIN_REJECTED_GRACE / 2)
+    mock_portal.async_get_indicator.side_effect = None
+    mock_portal.async_get_indicator.return_value = indicator
+    await consumption.async_refresh()
+    assert consumption.last_update_success
+
+    mock_portal.async_get_indicator.side_effect = AuthError("no")
+    freezer.tick(LOGIN_REJECTED_GRACE / 2)
+    await consumption.async_refresh()
+    freezer.tick(LOGIN_REJECTED_GRACE / 2)
+    await consumption.async_refresh()
+    await hass.async_block_till_done()
+    assert not consumption.last_update_success
+    assert not _reauth_started(hass)
 
 
 async def test_pricing_retries_soon_after_a_failure(

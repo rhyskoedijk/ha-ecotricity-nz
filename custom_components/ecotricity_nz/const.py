@@ -45,6 +45,10 @@ CONSUMPTION_UPDATE_INTERVAL: Final = timedelta(hours=24)
 CONSUMPTION_RECHECK_INTERVAL: Final = timedelta(hours=3)
 # After a failed update, try again this soon instead of waiting a whole update interval.
 RETRY_AFTER_FAILURE: Final = timedelta(minutes=30)
+# The portal has refused correct logins for minutes at a time, so a rejected login is only taken
+# to mean the credentials are wrong, and reauthentication started, once rejections have gone on
+# this long. Until then it's an ordinary failure, retried after RETRY_AFTER_FAILURE.
+LOGIN_REJECTED_GRACE: Final = timedelta(hours=3)
 # The portal is asked for at most this much half-hourly data per request. It has accepted much
 # longer ranges (see docs/api.md), but a row cap hasn't been ruled out, so this stays modest.
 CONSUMPTION_CHUNK: Final = timedelta(days=31)

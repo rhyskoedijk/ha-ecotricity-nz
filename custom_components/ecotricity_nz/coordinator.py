@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
 from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, tzinfo
 from functools import partial
@@ -36,8 +37,14 @@ from .const import (
     BACKFILL_PAUSE_SECONDS,
     CONF_ICP,
     CONF_PLAN_ID,
+    CONSUMPTION_CHECK_DELAY,
+    CONSUMPTION_CHECK_MAX_OFFSET,
     CONSUMPTION_CHUNK,
+    CONSUMPTION_LATE_PERIOD,
+    CONSUMPTION_LATE_RECHECK_INTERVAL,
     CONSUMPTION_RECHECK_INTERVAL,
+    CONSUMPTION_SCHEDULE_SAMPLES,
+    CONSUMPTION_SCHEDULE_WINDOW,
     CONSUMPTION_SETTLE_PERIOD,
     CONSUMPTION_UPDATE_INTERVAL,
     DOMAIN,
@@ -57,6 +64,7 @@ from .const import (
     RETRY_AFTER_FAILURE,
 )
 from .costs import CostKeys, DayCosts, cost_keys, hourly_costs
+from .schedule import ImportSchedule, check_interval, next_check, usual_time
 from .statistics import (
     CARBON,
     EXPORT,
@@ -70,7 +78,14 @@ from .statistics import (
     hourly_totals,
     statistic_id,
 )
-from .store import CostStart, CostStore, FetchBackoff, PricingSnapshot, PricingStore
+from .store import (
+    CostStart,
+    CostStore,
+    FetchBackoff,
+    ImportScheduleStore,
+    PricingSnapshot,
+    PricingStore,
+)
 from .tariff import (
     Alignment,
     DayPricing,
@@ -891,11 +906,15 @@ def _pricing_plan(plan: Plan, plans: PlanList, icp: IcpDetails) -> Plan:
 class ConsumptionCoordinator(DataUpdateCoordinator[ConsumptionSummary]):
     """Import half-hourly portal data into statistics once a day, backfilling on first run.
 
-    The portal takes in new meter data once a day, at a time that isn't known. When a daily import
-    finds nothing new, the portal is checked again every few hours with a single request, and
-    the next import runs as soon as new data appears. That moves the daily import to just after
-    the portal's own, without needing to know when that is. If the portal's timing turns out to be
-    consistent, a fixed time could replace this (issue #6).
+    The portal takes in new meter data once a day. The time looks steady for an ICP but isn't
+    published, so it's learnt from the portal's own import times (see schedule.py), saved in
+    `ImportScheduleStore` so a restart doesn't lose them. Each refresh schedules the next one
+    for shortly after the usual time, on the day after the latest import, and checks more often
+    once that's passed without a new import. When a check finds nothing new, later checks only
+    ask the portal how much data it has (one request), and import as soon as that moves; a full
+    import still runs daily, in case the portal has filled in an earlier gap. Without an import
+    time to learn from, usage is imported daily from when the entry loads, rechecking every few
+    hours when an import finds nothing new.
     """
 
     config_entry: EcotricityConfigEntry
@@ -920,6 +939,10 @@ class ConsumptionCoordinator(DataUpdateCoordinator[ConsumptionSummary]):
         self._pricing = pricing
         self._local_tz = local_tz
         self._cost_store = CostStore(hass, entry.entry_id)
+        self._schedule_store = ImportScheduleStore(hass, entry.entry_id)
+        self._schedule: ImportSchedule | None = None
+        # When the next scheduled check is, for diagnostics.
+        self._next_check: datetime | None = None
         # How far each series has been read this session, for series with no statistic yet.
         self._scanned_until: dict[Series, datetime] = {}
         self._import_requested = False
@@ -944,7 +967,9 @@ class ConsumptionCoordinator(DataUpdateCoordinator[ConsumptionSummary]):
         try:
             indicator = await self._portal.async_get_indicator()
             self._rejected_since = None
+            schedule = await self._async_learn(indicator)
             if not requested and self.data is not None and self._still_waiting(indicator):
+                self._schedule_next(schedule, imported=False)
                 return replace(self.data, indicator=indicator, hours_imported=0)
             summary = await self._async_import(indicator)
         except AuthError as err:
@@ -958,11 +983,57 @@ class ConsumptionCoordinator(DataUpdateCoordinator[ConsumptionSummary]):
             ) from err
         if summary.hours_imported:
             self._waiting_since = None
-            self.update_interval = CONSUMPTION_UPDATE_INTERVAL
         else:
             self._waiting_since = (indicator.data_end, dt_util.utcnow())
-            self.update_interval = CONSUMPTION_RECHECK_INTERVAL
+        self._schedule_next(schedule, imported=bool(summary.hours_imported))
         return summary
+
+    async def _async_learn(self, indicator: PortalIndicator) -> ImportSchedule:
+        """Return the import schedule, with the portal's latest import time added and saved."""
+        if self._schedule is None:
+            self._schedule = await self._schedule_store.async_load() or ImportSchedule(
+                offset=timedelta(
+                    seconds=secrets.randbelow(int(CONSUMPTION_CHECK_MAX_OFFSET.total_seconds()) + 1)
+                )
+            )
+        if indicator.last_import is not None:
+            learnt = self._schedule.with_import(
+                indicator.last_import,
+                window=CONSUMPTION_SCHEDULE_WINDOW,
+                limit=CONSUMPTION_SCHEDULE_SAMPLES,
+            )
+            if learnt != self._schedule:
+                self._schedule = learnt
+                await self._schedule_store.async_save(learnt)
+        return self._schedule
+
+    def _schedule_next(self, schedule: ImportSchedule, *, imported: bool) -> None:
+        """Set when the next refresh runs, from the learnt schedule if there is one."""
+        now = dt_util.utcnow()
+        due = next_check(schedule, self._local_tz, CONSUMPTION_CHECK_DELAY)
+        if due is None:
+            interval = CONSUMPTION_UPDATE_INTERVAL if imported else CONSUMPTION_RECHECK_INTERVAL
+        else:
+            interval = check_interval(
+                due,
+                now,
+                late_recheck=CONSUMPTION_LATE_RECHECK_INTERVAL,
+                late_for=CONSUMPTION_LATE_PERIOD,
+                recheck=CONSUMPTION_RECHECK_INTERVAL,
+            )
+        self.update_interval = interval
+        self._next_check = now + interval
+
+    def schedule_diagnostics(self) -> dict[str, object]:
+        """Return what the schedule has learnt, and when the next check is."""
+        schedule = self._schedule
+        usual = usual_time(schedule.imports, self._local_tz) if schedule else None
+        return {
+            "imports": list(schedule.imports) if schedule else [],
+            "usual_time": usual.isoformat() if usual else None,
+            "offset_seconds": schedule.offset.total_seconds() if schedule else None,
+            "next_check": self._next_check,
+        }
 
     def _login_rejected(self) -> UpdateFailed | ConfigEntryAuthFailed:
         """Return the error for a rejected login: a retry at first, reauthentication later.

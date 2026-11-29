@@ -42,6 +42,11 @@ async def test_diagnostics_redact_personal_data(
     assert diagnostics["pricing"]["pricing"]["import_side"]["slots"] is not None
     assert diagnostics["pricing"]["missing_charts"] == []
     assert diagnostics["pricing"]["later_errors"] == []
+    # What the consumption schedule has learnt from the portal's import time.
+    schedule = diagnostics["consumption_schedule"]
+    assert len(schedule["imports"]) == 1
+    assert schedule["usual_time"] is not None
+    assert schedule["next_check"] is not None
     periods = diagnostics["pricing"]["periods"]
     assert periods["import_alignment"] == "network"
     # Sets are written as lists, not as their repr.

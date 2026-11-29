@@ -35,7 +35,7 @@ from .coordinator import (
     PricingCoordinator,
 )
 from .services import async_setup_services
-from .store import CostStore, PricingStore
+from .store import CostStore, ImportScheduleStore, PricingStore
 from .websocket_api import async_setup_websocket
 
 if TYPE_CHECKING:
@@ -128,9 +128,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: EcotricityConfigEntry)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: EcotricityConfigEntry) -> None:
-    """Delete the saved pricing, and where the costs start, when the entry is removed."""
+    """Delete the saved pricing, where the costs start and the import times with the entry."""
     await PricingStore(hass, entry.entry_id).async_remove()
     await CostStore(hass, entry.entry_id).async_remove()
+    await ImportScheduleStore(hass, entry.entry_id).async_remove()
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: EcotricityConfigEntry) -> bool:

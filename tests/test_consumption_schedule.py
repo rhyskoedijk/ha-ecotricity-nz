@@ -20,17 +20,20 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 )
 
 from custom_components.ecotricity_nz import coordinator as coordinator_module
+from custom_components.ecotricity_nz.api import EcotricityConnectionError
 from custom_components.ecotricity_nz.const import (
     CONSUMPTION_CHECK_DELAY,
     CONSUMPTION_LATE_PERIOD,
     CONSUMPTION_LATE_RECHECK_INTERVAL,
     CONSUMPTION_RECHECK_INTERVAL,
+    RETRY_AFTER_FAILURE,
 )
 from custom_components.ecotricity_nz.coordinator import ConsumptionCoordinator
 from tests.conftest import NZ, WINTER_PEAK
 
-# The portal took in the day before's data early on WINTER_PEAK's morning.
-PORTAL_IMPORT = datetime(2026, 6, 15, 2, 8, tzinfo=NZ)
+# The portal took in the day before's data early on WINTER_PEAK's morning. In UTC, so adding to
+# it doesn't do wall-clock arithmetic.
+PORTAL_IMPORT = datetime(2026, 6, 15, 2, 8, tzinfo=NZ).astimezone(UTC)
 OFFSET = timedelta(minutes=4)
 
 
@@ -79,7 +82,7 @@ async def test_consumption_is_checked_just_after_the_portals_usual_import_time(
 ) -> None:
     """The next check is the day after the portal's import, a little after its usual time."""
     freezer.move_to(WINTER_PEAK)
-    data_end = mock_portal.async_get_indicator.return_value.data_end
+    data_end = mock_portal.async_get_indicator.return_value.data_end.astimezone(UTC)
     _portal_imports(mock_portal, PORTAL_IMPORT, data_end)
     consumption = await _setup(hass, portal_config_entry)
     due = PORTAL_IMPORT + timedelta(days=1) + CONSUMPTION_CHECK_DELAY + OFFSET
@@ -110,6 +113,35 @@ async def test_consumption_is_checked_just_after_the_portals_usual_import_time(
     assert consumption.update_interval == next_due + OFFSET - dt_util.utcnow()
 
 
+@pytest.mark.usefixtures("mock_onboarding", "offset")
+async def test_refresh_action_and_failed_checks_dont_move_the_learnt_check(
+    hass: HomeAssistant,
+    portal_config_entry: MockConfigEntry,
+    mock_portal: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Checks run at the learnt time whenever else the portal is asked, and whatever fails."""
+    freezer.move_to(WINTER_PEAK)
+    data_end = mock_portal.async_get_indicator.return_value.data_end.astimezone(UTC)
+    _portal_imports(mock_portal, PORTAL_IMPORT, data_end)
+    consumption = await _setup(hass, portal_config_entry)
+    due = PORTAL_IMPORT + timedelta(days=1) + CONSUMPTION_CHECK_DELAY + OFFSET
+
+    # The refresh action imports now, and the next check is still the learnt one.
+    await async_wait_recording_done(hass)
+    freezer.tick(timedelta(hours=3))
+    assert await consumption.async_fetch_now()
+    assert consumption.update_interval == due - dt_util.utcnow()
+
+    # A check that fails is retried soon, and once that works, the learnt check still stands.
+    mock_portal.async_get_indicator.side_effect = EcotricityConnectionError("offline")
+    assert not await consumption.async_fetch_now()
+    mock_portal.async_get_indicator.side_effect = None
+    await _run_until(hass, freezer, dt_util.utcnow() + RETRY_AFTER_FAILURE)
+    assert consumption.last_update_success
+    assert consumption.update_interval == due - dt_util.utcnow()
+
+
 @pytest.mark.usefixtures("mock_onboarding")
 async def test_learnt_import_times_and_offset_are_kept_across_restarts(
     hass: HomeAssistant,
@@ -119,7 +151,7 @@ async def test_learnt_import_times_and_offset_are_kept_across_restarts(
     freezer: FrozenDateTimeFactory,
 ) -> None:
     freezer.move_to(WINTER_PEAK)
-    data_end = mock_portal.async_get_indicator.return_value.data_end
+    data_end = mock_portal.async_get_indicator.return_value.data_end.astimezone(UTC)
     _portal_imports(mock_portal, PORTAL_IMPORT - timedelta(days=1, minutes=30), data_end)
     with patch.object(coordinator_module.secrets, "randbelow", return_value=120):
         await _setup(hass, portal_config_entry)
@@ -134,8 +166,8 @@ async def test_learnt_import_times_and_offset_are_kept_across_restarts(
     learnt = consumption.schedule_diagnostics()
     assert learnt["offset_seconds"] == 120
     assert learnt["imports"] == [
-        (PORTAL_IMPORT - timedelta(days=1, minutes=30)).astimezone(UTC),
-        PORTAL_IMPORT.astimezone(UTC),
+        PORTAL_IMPORT - timedelta(days=1, minutes=30),
+        PORTAL_IMPORT,
     ]
     assert learnt["usual_time"] == "01:53:00"
     assert learnt["next_check"] == WINTER_PEAK + consumption.update_interval

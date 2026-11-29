@@ -29,7 +29,9 @@ async def test_diagnostics_redact_personal_data(
 ) -> None:
     portal_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(portal_config_entry.entry_id)
-    await hass.async_block_till_done()
+    # The consumption import runs in a background task once Home Assistant has started, and
+    # schedules its next check when it finishes.
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     diagnostics = await get_diagnostics_for_config_entry(hass, hass_client, portal_config_entry)
     text = json.dumps(diagnostics, default=str)

@@ -37,11 +37,13 @@ from .api import (
 )
 from .const import (
     CONF_ACCOUNT_NUMBER,
+    CONF_GST_REGISTERED,
     CONF_ICP,
     CONF_INCLUDE_GST_EXPORT,
     CONF_INCLUDE_GST_IMPORT,
     CONF_PASSWORD,
     CONF_PLAN_ID,
+    DEFAULT_GST_REGISTERED,
     DEFAULT_INCLUDE_GST,
     DOMAIN,
     ICP_PATTERN,
@@ -80,15 +82,48 @@ def _plan_selector(plans: PlanList) -> SelectSelector:
     )
 
 
+def gst_schema(options: Mapping[str, Any]) -> dict[probatio.Marker, Any]:
+    """Return the fields asking whether the customer is GST registered, for an ICP with export.
+
+    Showing GST on export prices is only offered to a GST-registered customer, as nobody else is
+    paid it, so it defaults to off for anyone else.
+    """
+    registered = bool(options.get(CONF_GST_REGISTERED, DEFAULT_GST_REGISTERED))
+    show = registered and bool(options.get(CONF_INCLUDE_GST_EXPORT, DEFAULT_INCLUDE_GST))
+    return {
+        probatio.Required(CONF_GST_REGISTERED, default=registered): bool,
+        probatio.Required(CONF_INCLUDE_GST_EXPORT, default=show): bool,
+    }
+
+
+def gst_options(
+    previous: Mapping[str, Any], user_input: Mapping[str, Any]
+) -> tuple[dict[str, bool], dict[str, str]]:
+    """Return the GST options a form gives, and its errors.
+
+    GST on export prices can't be shown without being GST registered. A customer who has just
+    said they're registered sees it by default, as they're paid it, unless they turn it off
+    later.
+    """
+    registered = bool(user_input[CONF_GST_REGISTERED])
+    show = bool(user_input[CONF_INCLUDE_GST_EXPORT])
+    if show and not registered:
+        return {}, {CONF_INCLUDE_GST_EXPORT: "export_gst_not_registered"}
+    if registered and not previous.get(CONF_GST_REGISTERED, DEFAULT_GST_REGISTERED):
+        show = True
+    return {CONF_GST_REGISTERED: registered, CONF_INCLUDE_GST_EXPORT: show}, {}
+
+
 class EcotricityConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Ecotricity NZ."""
 
-    VERSION = 2
+    VERSION = 3
 
     def __init__(self) -> None:
         """Initialise the flow."""
         self._data: dict[str, Any] = {}
         self._plans: PlanList | None = None
+        self._has_export = False
 
     @staticmethod
     @callback
@@ -126,19 +161,32 @@ class EcotricityConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_plan(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Ask which plan the ICP is on. Ecotricity's sites don't reliably say."""
+        """Ask which plan the ICP is on, and, if it exports, whether the customer is GST registered.
+
+        Ecotricity's sites don't reliably say which plan an ICP is on.
+        """
         assert self._plans is not None  # noqa: S101 - set by async_step_user
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self._create_entry(options={CONF_PLAN_ID: user_input[CONF_PLAN_ID]})
+            options: dict[str, Any] = {CONF_PLAN_ID: user_input[CONF_PLAN_ID]}
+            if self._has_export:
+                gst, errors = gst_options({}, user_input)
+                options.update(gst)
+            if not errors:
+                return self._create_entry(options=options)
+        schema: dict[probatio.Marker, Any] = {
+            probatio.Required(CONF_PLAN_ID, default=self._plans.default.id): _plan_selector(
+                self._plans
+            )
+        }
+        if self._has_export:
+            schema.update(gst_schema({}))
         return self.async_show_form(
             step_id="plan",
-            data_schema=probatio.Schema(
-                {
-                    probatio.Required(CONF_PLAN_ID, default=self._plans.default.id): _plan_selector(
-                        self._plans
-                    )
-                }
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(schema), user_input or {}
             ),
+            errors=errors,
         )
 
     async def async_step_reauth(
@@ -202,7 +250,7 @@ class EcotricityConfigFlow(ConfigFlow, domain=DOMAIN):
             data=self._data,
             options={
                 CONF_INCLUDE_GST_IMPORT: DEFAULT_INCLUDE_GST,
-                CONF_INCLUDE_GST_EXPORT: DEFAULT_INCLUDE_GST,
+                CONF_INCLUDE_GST_EXPORT: False,
                 **(options or {}),
             },
         )
@@ -221,6 +269,7 @@ class EcotricityConfigFlow(ConfigFlow, domain=DOMAIN):
         onboarding = OnboardingClient(async_get_clientsession(self.hass), user_agent=USER_AGENT)
         try:
             details = await onboarding.async_get_icp(icp)
+            self._has_export = details.has_export
             self._plans = await onboarding.async_get_plans(details)
             self._plans = self._plans.with_titles(await self._async_plan_titles(onboarding))
         except IcpNotFoundError:
@@ -285,20 +334,40 @@ class EcotricityOptionsFlow(OptionsFlowWithReload):
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Manage the options."""
         entry: EcotricityConfigEntry = self.config_entry
+        # Plans and the ICP's registers come from the running coordinator, which only exists while
+        # the entry is loaded.
+        data = entry.runtime_data.pricing.data if entry.state is ConfigEntryState.LOADED else None
+        has_export = data is not None and data.icp.has_export
+        errors: dict[str, str] = {}
         if user_input is not None:
-            # Keep the plan when it wasn't offered (the entry isn't loaded, so plans are unknown).
-            return self.async_create_entry(data={**entry.options, **user_input})
+            options = {**entry.options, **user_input}
+            # Go by what the form offered, not what's known now: the entry can finish loading
+            # between the form being shown and submitted.
+            if CONF_GST_REGISTERED in user_input:
+                gst, errors = gst_options(entry.options, user_input)
+                options.update(gst)
+            if not errors:
+                # Keep the plan, and the GST registration, when they weren't offered.
+                return self.async_create_entry(data=options)
 
         schema: dict[probatio.Marker, Any] = {
-            probatio.Required(option, default=entry.options.get(option, DEFAULT_INCLUDE_GST)): bool
-            for option in (CONF_INCLUDE_GST_IMPORT, CONF_INCLUDE_GST_EXPORT)
+            probatio.Required(
+                CONF_INCLUDE_GST_IMPORT,
+                default=entry.options.get(CONF_INCLUDE_GST_IMPORT, DEFAULT_INCLUDE_GST),
+            ): bool
         }
-        # Plans come from the running coordinator, which only exists while the entry is loaded.
-        data = entry.runtime_data.pricing.data if entry.state is ConfigEntryState.LOADED else None
+        if has_export:
+            schema.update(gst_schema(entry.options))
         if data is not None:
             # A saved plan that's no longer listed isn't among the choices, so default to the
             # plan in use (the site's default) or the form can't be submitted unchanged.
             saved = entry.options.get(CONF_PLAN_ID)
             default = saved if saved and data.plans.find(saved) else data.plan.id
             schema[probatio.Required(CONF_PLAN_ID, default=default)] = _plan_selector(data.plans)
-        return self.async_show_form(step_id="init", data_schema=probatio.Schema(schema))
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema(schema), user_input or {}
+            ),
+            errors=errors,
+        )

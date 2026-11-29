@@ -8,6 +8,7 @@ import {
   formatRate,
   lineLabel,
   statisticIds,
+  untaxedExportRange,
   wholeHours,
 } from "../src/bill";
 import { CHANGES, LAYOUT, LOSS_FACTOR, withTotals } from "./fixtures";
@@ -141,6 +142,31 @@ describe("buildBill", () => {
     expect(exportOnly.gst).toBeCloseTo(exportOnly.charges * 0.15);
   });
 
+  it("adds GST to import only where export carried none", () => {
+    // From the cutoff, a customer who isn't GST registered is paid export without GST, so its
+    // compensation has none to take off: the bill charges GST on import alone.
+    const imported = (CHANGES.get(LAYOUT.totals.cost) ?? 0) / 1.15;
+    const credited = (CHANGES.get(LAYOUT.totals.compensation) ?? 0) / 1.15;
+    const changes = new Map(CHANGES);
+    changes.set(LAYOUT.totals.compensation, credited);
+    const untaxed = buildBill(LAYOUT, changes, 1, { untaxedCompensation: credited });
+    expect(untaxed.charges).toBeCloseTo(bill.charges);
+    expect(untaxed.gst).toBeCloseTo(imported * 0.15);
+    expect(untaxed.total).toBeCloseTo(imported * 1.15 - credited);
+    const labels = untaxed.sections.flatMap((section) => section.lines.map((line) => line.label));
+    expect(labels).not.toContain("Earlier Plans");
+  });
+
+  it("adds GST to export only in the part of the range where it carried it", () => {
+    const credited = (CHANGES.get(LAYOUT.totals.compensation) ?? 0) / 1.15;
+    // Half the export before the cutoff, with GST, and half after it, without.
+    const changes = new Map(CHANGES);
+    changes.set(LAYOUT.totals.compensation, (credited / 2) * 1.15 + credited / 2);
+    const split = buildBill(LAYOUT, changes, 1, { untaxedCompensation: credited / 2 });
+    expect(split.charges).toBeCloseTo(bill.charges);
+    expect(split.gst).toBeCloseTo(bill.gst + (credited / 2) * 0.15);
+  });
+
   it("adds up every line without a line for earlier plans when the plan hasn't changed", () => {
     const labels = bill.sections.flatMap((section) => section.lines.map((line) => line.label));
     expect(labels).not.toContain("Earlier Plans");
@@ -264,6 +290,24 @@ describe("billingPeriodStart", () => {
   it("starts at midnight on the day daylight saving starts or ends", () => {
     expect(billingPeriodStart(new Date("2026-09-28T00:00:00Z"), 27)).toEqual(new Date("2026-09-26T12:00:00Z"));
     expect(billingPeriodStart(new Date("2026-04-06T00:00:00Z"), 5)).toEqual(new Date("2026-04-04T11:00:00Z"));
+  });
+});
+
+describe("untaxedExportRange", () => {
+  const start = new Date("2026-12-14T11:00:00Z");
+  const end = new Date("2027-01-14T11:00:00Z");
+  const cutoff = "2026-12-31T11:00:00+00:00";
+
+  it("is nothing while export always carries GST", () => {
+    expect(untaxedExportRange(LAYOUT, start, end)).toBeNull();
+  });
+
+  it("is the part of the range from when export stopped carrying GST", () => {
+    const layout = { ...LAYOUT, export_gst_until: cutoff };
+    expect(untaxedExportRange(layout, start, end)).toEqual({ start: new Date(cutoff), end });
+    const later = new Date("2027-01-02T11:00:00Z");
+    expect(untaxedExportRange(layout, later, end)).toEqual({ start: later, end });
+    expect(untaxedExportRange(layout, start, new Date(cutoff))).toBeNull();
   });
 });
 

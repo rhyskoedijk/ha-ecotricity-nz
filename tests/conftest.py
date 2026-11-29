@@ -39,6 +39,7 @@ from custom_components.ecotricity_nz.api.timeframes import (
 from custom_components.ecotricity_nz.config_flow import EcotricityConfigFlow
 from custom_components.ecotricity_nz.const import (
     CONF_ACCOUNT_NUMBER,
+    CONF_GST_REGISTERED,
     CONF_ICP,
     CONF_INCLUDE_GST_IMPORT,
     CONF_PASSWORD,
@@ -494,7 +495,11 @@ def config_entry() -> MockConfigEntry:
         title=f"Ecotricity {TEST_ICP}",
         unique_id=TEST_ICP,
         data={CONF_ICP: TEST_ICP},
-        options={CONF_INCLUDE_GST_IMPORT: True, CONF_PLAN_ID: plan_id(TIME_OF_USE_PLAN)},
+        options={
+            CONF_INCLUDE_GST_IMPORT: True,
+            CONF_GST_REGISTERED: False,
+            CONF_PLAN_ID: plan_id(TIME_OF_USE_PLAN),
+        },
     )
 
 
@@ -507,7 +512,11 @@ def portal_config_entry() -> MockConfigEntry:
         title=f"Ecotricity {TEST_ICP}",
         unique_id=TEST_ICP,
         data={CONF_ICP: TEST_ICP, CONF_ACCOUNT_NUMBER: "123456", CONF_PASSWORD: "secret"},
-        options={CONF_INCLUDE_GST_IMPORT: True, CONF_PLAN_ID: plan_id(ANYTIME_PLAN)},
+        options={
+            CONF_INCLUDE_GST_IMPORT: True,
+            CONF_GST_REGISTERED: False,
+            CONF_PLAN_ID: plan_id(ANYTIME_PLAN),
+        },
     )
 
 

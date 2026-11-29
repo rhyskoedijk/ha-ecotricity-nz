@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- **From 1 January 2027, export prices and costs only include GST if you're GST registered.** Ecotricity has told customers it should only have been adding GST to export payments for GST-registered customers, and from 2027 it will only do that for customers who have given it their GST number. If your ICP has an export register, a repair notice asks whether you're GST registered; until you answer, you're taken not to be, as Ecotricity does. The **Include GST in export prices** option can now only be turned on if you're GST registered, so it's been turned off for everyone until you say you are. If you're not registered, export prices include GST until the end of 2026 and leave it out from New Zealand midnight on 1 January 2027, and the export cost statistic and bill card do the same.
+
 ### Bug fixes
 
 - The setup form's hint showed the ICP number with an "ICP" prefix, which the form doesn't accept. It now shows the number alone.

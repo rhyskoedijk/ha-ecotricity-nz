@@ -28,6 +28,7 @@ from .const import (
     GST_FACTOR,
 )
 from .coordinator import ConsumptionCoordinator, PricingCoordinator
+from .costs import export_carries_gst
 from .entity import EcotricityEntity
 from .statistics import CARBON, EXPORT, IMPORT, statistic_id
 from .tariff import (
@@ -393,13 +394,19 @@ class _PricingEntity(EcotricityEntity[PricingCoordinator], SensorEntity):
     def _to_nzd(self, cents: float, *, export: bool = False) -> float:
         """Convert cents excluding GST to NZD.
 
-        The sign is kept, so a cost is positive and a credit (most export rates) negative. GST is
-        added when the side's option is on: the import option covers import prices and daily
-        charges. Ecotricity's bills charge GST on the net total, so an export credit with GST is
-        worth 15% more than its published rate.
+        The sign is kept, so a cost is positive and a credit (most export rates) negative. The
+        import option adds GST to import prices and daily charges. Export carries GST only on the
+        days Ecotricity pays it (`export_carries_gst`): a GST-registered customer's export option
+        says whether to show it, and anyone else's export shows it until Ecotricity stops paying
+        it, as that's what they're paid.
         """
-        option = CONF_INCLUDE_GST_EXPORT if export else CONF_INCLUDE_GST_IMPORT
-        include_gst = self.coordinator.config_entry.options.get(option, DEFAULT_INCLUDE_GST)
+        options = self.coordinator.config_entry.options
+        if not export:
+            include_gst = options.get(CONF_INCLUDE_GST_IMPORT, DEFAULT_INCLUDE_GST)
+        elif self.coordinator.gst_registered:
+            include_gst = options.get(CONF_INCLUDE_GST_EXPORT, DEFAULT_INCLUDE_GST)
+        else:
+            include_gst = export_carries_gst(self.coordinator.data.day, gst_registered=False)
         factor = GST_FACTOR if include_gst else 1.0
         # Adding 0.0 turns a zero credit's -0.0 into 0.0.
         return round(cents / 100 * factor, 4) + 0.0

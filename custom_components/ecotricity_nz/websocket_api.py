@@ -9,7 +9,7 @@ saved pricing, and makes no requests.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
@@ -25,7 +25,7 @@ from homeassistant.helpers.recorder import get_instance
 from homeassistant.util import dt as dt_util
 
 from .api.models import RateUnit
-from .const import CONF_ICP, DOMAIN, GST_FACTOR
+from .const import CONF_ICP, DOMAIN, EXPORT_GST_REGISTERED_ONLY_FROM, GST_FACTOR
 from .costs import (
     LINE_ENERGY_SUFFIX,
     TOTAL_ELECTRICITY_COMPENSATION,
@@ -201,10 +201,12 @@ def ws_bill(hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, An
     """Return the bill's lines and the statistics each is worked out from.
 
     With no config entry given, the only loaded one is used. Like a bill, lines exclude GST and
-    GST is added at the end, on the total with export credits taken off, whatever the entry's
-    options for its sensors: `gst_rate` is the rate charged. `totals` are the two Energy
-    dashboard statistics, which cost every hour whatever plan it was costed with, so the bill's
-    total includes plans that have no lines now.
+    GST is added at the end, whatever the entry's options for its sensors: `gst_rate` is the rate
+    charged. It's charged on the total with export credits taken off, except from
+    `export_gst_until` (an ISO time, or None while export always carries GST), after which a
+    customer who isn't GST registered is paid export without it (`export_carries_gst`). `totals`
+    are the two Energy dashboard statistics, which cost every hour whatever plan it was costed
+    with, so the bill's total includes plans that have no lines now.
     """
     entry = _entry_for(hass, connection, msg)
     if entry is None:
@@ -244,6 +246,7 @@ def ws_bill(hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, An
                 {"section": section, "lines": lines} for section, lines in sections.items()
             ],
             "gst_rate": round(GST_FACTOR - 1, 4),
+            "export_gst_until": _export_gst_until(entry),
             "totals": {
                 "cost": stat(TOTAL_ELECTRICITY_COST),
                 "compensation": stat(TOTAL_ELECTRICITY_COMPENSATION),
@@ -303,6 +306,14 @@ def ws_icps(hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, An
             ]
         },
     )
+
+
+def _export_gst_until(entry: EcotricityConfigEntry) -> str | None:
+    """Return when export stopped carrying GST, as an ISO time, or None if it never does."""
+    if entry.runtime_data.pricing.gst_registered:
+        return None
+    start = datetime.combine(EXPORT_GST_REGISTERED_ONLY_FROM, time.min, entry.runtime_data.local_tz)
+    return start.astimezone(UTC).isoformat()
 
 
 def _entry_for(

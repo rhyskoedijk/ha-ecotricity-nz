@@ -138,7 +138,13 @@ Plan prices in the API exclude GST. The web app has a GST toggle that multiplies
 
 That matches what customers are billed. The integration previously assumed that residential customers who aren't GST-registered are paid export rates as published, but their bills show otherwise. Each line is listed excluding GST, with export credits at their published rates in brackets, and GST is charged once on the net total of every line, not on the import and daily charges alone.
 
-So an export credit is worth its published rate plus GST, and when credits outweigh charges the GST is itself a credit. The integration adds GST to export prices like import ones (each side has its own option, both on by default), and the cost statistics and bill card charge GST on export as the bills do, whatever the options.
+So an export credit was worth its published rate plus GST, and when credits outweighed charges the GST was itself a credit.
+
+In November 2026 Ecotricity told customers this was a mistake: from 1 January 2027 it only adds GST to export payments for customers who are GST registered and have given it their GST number (a form at `get.ecotricity.nz/gst-details-residential`). Export rates themselves aren't changing. Clause 4.5 of the residential terms of use ("GST on exported electricity") now says customers must say whether they're GST registered and give their number if so; for registered customers Ecotricity issues the buyer-created taxable supply information; it treats GST on export as the law requires, including zero-rating where required; and if it pays GST that wasn't payable it "may recover the amount overpaid". The email says nothing about recovering GST paid before 2027.
+
+So the integration asks ICPs with an export register whether the customer is GST registered (the `gst_registered` option, not registered until answered). `export_carries_gst` in `costs.py` decides, for an NZ day, whether export carries GST: every day before `EXPORT_GST_REGISTERED_ONLY_FROM` (1 January 2027), and every day after it for a GST-registered customer. A customer who isn't registered sees export prices with GST until then and without it after; a registered one chooses with `include_gst_export`. The cost statistics add GST to each hour's export compensation by the same rule, and the bill card charges GST on the net total only where export carried it. What a non-registered customer's bill looks like from 2027 hasn't been seen yet; it's assumed to charge GST on the charges alone and credit export at its published rate.
+
+The rest of the terms (fees, notice of price changes, estimated reads, third-party charges such as levies) don't change how usage is priced. One-off fees are listed on the Non-Standard Prices page (`ecotricity.co.nz/terms-of-use-non-standard-prices`), excluding GST, and aren't modelled. Neither page mentions the portal, automated access or an API.
 
 ### Timeframe charts (time-of-use hours)
 

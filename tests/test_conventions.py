@@ -26,7 +26,7 @@ ROOT = Path(__file__).parents[1]
 PACKAGE = ROOT / "custom_components/ecotricity_nz"
 # Modules with no Home Assistant imports, directly or through what they import. api/ is also
 # kept apart from the rest of the integration, so it can move to PyPI.
-HOME_ASSISTANT_FREE = ("api", "tariff", "costs")
+HOME_ASSISTANT_FREE = ("api", "tariff", "costs", "schedule")
 # CPU-bound functions that must only run in the executor.
 EXECUTOR_ONLY = {"hourly_costs", "read_chart"}
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Improvements
+
+- Usage is now imported shortly after the Ecotricity portal takes in your meter data, rather than at whatever time Home Assistant last started, which could be most of a day later. The portal does this at about the same time each day, though it may differ between customers, so the integration learns your portal's usual time from the last 30 days and checks a few minutes after it. If the data is late, it checks again every 30 minutes for a few hours, then every 3 hours. ([#6](https://github.com/rhyskoedijk/ha-ecotricity-nz/issues/6))
+
 ### Bug fixes
 
 - The setup form's hint showed the ICP number with an "ICP" prefix, which the form doesn't accept. It now shows the number alone.

@@ -8,13 +8,14 @@ Personal details no entity uses, such as the ICP's address, aren't parsed, so th
 the file. The ICP number and meter serial numbers are kept, because sensors show them.
 
 The cost statistics' own store (`CostStore`) keeps where each side's costs start for the plan
-that's costing them now.
+that's costing them now, and `ImportScheduleStore` keeps when the portal has imported meter data,
+to learn when to check for usage.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.helpers.storage import Store
@@ -22,6 +23,7 @@ from homeassistant.helpers.storage import Store
 from .api import IcpDetails, MeterChannel, Plan, PlanList, Rate, RateUnit, Season
 from .api.timeframes import ChartReading, LegendEntry
 from .const import DOMAIN, LOGGER
+from .schedule import ImportSchedule
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -207,6 +209,47 @@ class CostStore:
 
     async def async_remove(self) -> None:
         """Delete the saved starts."""
+        await self._store.async_remove()
+
+
+SCHEDULE_STORAGE_VERSION = 1
+
+
+class ImportScheduleStore:
+    """Load and save when the portal has imported meter data for a config entry."""
+
+    def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        """Initialise the store."""
+        self._store: Store[dict[str, Any]] = Store(
+            hass, SCHEDULE_STORAGE_VERSION, f"{DOMAIN}.{entry_id}.import_schedule"
+        )
+
+    async def async_load(self) -> ImportSchedule | None:
+        """Return the saved schedule, or None if there isn't one that can be read."""
+        raw = await self._store.async_load()
+        if not raw:
+            return None
+        try:
+            return ImportSchedule(
+                offset=timedelta(seconds=float(raw["offset"])),
+                imports=tuple(_aware(value, "imports") for value in raw["imports"]),
+            )
+        except (KeyError, TypeError, ValueError) as err:
+            # Without it, the schedule is learnt again from the next import time.
+            LOGGER.warning("Ignoring the saved import times, which can't be read: %s", err)
+            return None
+
+    async def async_save(self, schedule: ImportSchedule) -> None:
+        """Save a schedule."""
+        await self._store.async_save(
+            {
+                "offset": schedule.offset.total_seconds(),
+                "imports": [instant.isoformat() for instant in schedule.imports],
+            }
+        )
+
+    async def async_remove(self) -> None:
+        """Delete the saved schedule."""
         await self._store.async_remove()
 
 

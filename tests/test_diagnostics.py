@@ -29,7 +29,9 @@ async def test_diagnostics_redact_personal_data(
 ) -> None:
     portal_config_entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(portal_config_entry.entry_id)
-    await hass.async_block_till_done()
+    # The consumption import runs in a background task once Home Assistant has started, and
+    # schedules its next check when it finishes.
+    await hass.async_block_till_done(wait_background_tasks=True)
 
     diagnostics = await get_diagnostics_for_config_entry(hass, hass_client, portal_config_entry)
     text = json.dumps(diagnostics, default=str)
@@ -42,6 +44,11 @@ async def test_diagnostics_redact_personal_data(
     assert diagnostics["pricing"]["pricing"]["import_side"]["slots"] is not None
     assert diagnostics["pricing"]["missing_charts"] == []
     assert diagnostics["pricing"]["later_errors"] == []
+    # What the consumption schedule has learnt from the portal's import time.
+    schedule = diagnostics["consumption_schedule"]
+    assert len(schedule["imports"]) == 1
+    assert schedule["usual_time"] is not None
+    assert schedule["next_check"] is not None
     periods = diagnostics["pricing"]["periods"]
     assert periods["import_alignment"] == "network"
     # Sets are written as lists, not as their repr.

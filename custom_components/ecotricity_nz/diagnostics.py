@@ -61,6 +61,9 @@ async def async_get_config_entry_diagnostics(
             "consumption_last_update_success": (
                 runtime.consumption.last_update_success if runtime.consumption else None
             ),
+            "consumption_schedule": (
+                runtime.consumption.schedule_diagnostics() if runtime.consumption else None
+            ),
         },
         TO_REDACT,
     )

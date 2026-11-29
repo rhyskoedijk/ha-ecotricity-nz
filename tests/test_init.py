@@ -3121,14 +3121,17 @@ async def test_settled_gap_is_imported_as_it_stands(
 
 
 @pytest.mark.usefixtures("mock_onboarding")
-async def test_consumption_rechecks_until_new_data_arrives(
+async def test_consumption_without_import_times_rechecks_until_new_data_arrives(
     hass: HomeAssistant,
     portal_config_entry: MockConfigEntry,
     mock_portal: MagicMock,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """When an import finds nothing new, the portal is checked again in a few hours."""
+    """Without an import time to learn from, an import that finds nothing new rechecks sooner."""
     freezer.move_to(WINTER_PEAK)
+    mock_portal.async_get_indicator.return_value = replace(
+        mock_portal.async_get_indicator.return_value, last_import=None
+    )
     # The portal has only part of the day so far.
     cutoff = datetime(2026, 4, 5, 12, 0, tzinfo=NZ)
     fetch = mock_portal.async_get_half_hourly.side_effect

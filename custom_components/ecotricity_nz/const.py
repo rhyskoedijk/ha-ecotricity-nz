@@ -44,10 +44,25 @@ PRICING_FETCH_INTERVAL: Final = timedelta(days=7)
 # day is fetched again daily, this many times after the fetch that found it, then only at the
 # other times. Prices still work meanwhile, so it isn't worth a daily request indefinitely.
 PRICING_MISSING_CHART_RETRIES: Final = 3
+# Until the portal gives an import time to learn from (see schedule.py), usage is imported this
+# often, counted from when the entry loads.
 CONSUMPTION_UPDATE_INTERVAL: Final = timedelta(hours=24)
-# When a daily import finds nothing new, the portal is checked again this soon (one cheap request)
-# instead of waiting another day.
+# When the portal has nothing new, it's checked again this soon (one cheap request) instead of
+# waiting another day. With a learnt schedule, it's how often a late import is checked for once
+# CONSUMPTION_LATE_PERIOD has passed.
 CONSUMPTION_RECHECK_INTERVAL: Final = timedelta(hours=3)
+# The portal's import times are kept for this long, up to this many, to learn when it usually
+# takes in meter data.
+CONSUMPTION_SCHEDULE_WINDOW: Final = timedelta(days=30)
+CONSUMPTION_SCHEDULE_SAMPLES: Final = 30
+# Usage is checked for this long after the usual import time, plus a random offset of up to
+# CONSUMPTION_CHECK_MAX_OFFSET picked once per entry, so installs don't all ask at once.
+CONSUMPTION_CHECK_DELAY: Final = timedelta(minutes=10)
+CONSUMPTION_CHECK_MAX_OFFSET: Final = timedelta(minutes=10)
+# When the portal hasn't imported by the check, it's checked this often for CONSUMPTION_LATE_PERIOD,
+# then every CONSUMPTION_RECHECK_INTERVAL.
+CONSUMPTION_LATE_RECHECK_INTERVAL: Final = timedelta(minutes=30)
+CONSUMPTION_LATE_PERIOD: Final = timedelta(hours=4)
 # After a failed update, try again this soon instead of waiting a whole update interval.
 RETRY_AFTER_FAILURE: Final = timedelta(minutes=30)
 # The portal has refused correct logins for minutes at a time, so a rejected login is only taken

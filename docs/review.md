@@ -228,7 +228,7 @@ Checks:
 
 ## Simplicity lane
 
-These are deliberate, with their reasons in `CLAUDE.md`, so never candidates: reading charts by glyph templates instead of an OCR library; keeping supplier and network rates apart instead of folding them into buckets; `api/`, `tariff.py` and `costs.py` having no Home Assistant imports (so code there may repeat what a Home Assistant helper does); `_price_day` reusing its last result; `FetchBackoff` saved apart from the snapshot; sparse cost statistics with the row kept before each run of non-zero hours; one checkpoint per cost statistic; `index.ts` waiting for `<home-assistant>` before importing the card; and models converted to and from JSON by hand in `store.py`.
+These are deliberate, with their reasons in `CLAUDE.md`, so never candidates: reading charts by glyph templates instead of an OCR library; keeping supplier and network rates apart instead of folding them into buckets; `api/`, `tariff.py`, `costs.py` and `schedule.py` having no Home Assistant imports (so code there may repeat what a Home Assistant helper does); `_price_day` reusing its last result; `FetchBackoff` saved apart from the snapshot; sparse cost statistics with the row kept before each run of non-zero hours; one checkpoint per cost statistic; `index.ts` waiting for `<home-assistant>` before importing the card; and models converted to and from JSON by hand in `store.py`.
 
 - **SIMP-R01 Shared helpers.** Before proposing a new helper for time, dates or seasons, check `tariff.py` (`season_for`, `first_day`, `next_change`, `day_windows`), `api/parsers.py` (`portal_wall_time`, `localise_wall_time`) and `tests/conftest.py` for one that already does it.
 
@@ -238,7 +238,7 @@ Assume Home Assistant OS on a Raspberry Pi 4: scale times measured on a developm
 
 Paths that must stay responsive: Home Assistant's event loop (any coroutine, `@callback` or listener), and startup.
 
-Scratch scripts run with `uv run python <run folder>/perf_<name>.py`, from the repository root. Load test data straight from `tests/fixtures`, the way `load_plan_list` and `chart_file` in `tests/conftest.py` find it, and call the pure modules (`api/`, `tariff.py`, `costs.py`), which need no Home Assistant instance.
+Scratch scripts run with `uv run python <run folder>/perf_<name>.py`, from the repository root. Load test data straight from `tests/fixtures`, the way `load_plan_list` and `chart_file` in `tests/conftest.py` find it, and call the pure modules (`api/`, `tariff.py`, `costs.py`, `schedule.py`), which need no Home Assistant instance.
 
 Paths and how often they run:
 
@@ -246,7 +246,7 @@ Paths and how often they run:
 - The half-hour timer (`async_start_half_hour_updates`), updating every half-hourly sensor: 48 times a day.
 - `_async_new_day` at NZ midnight, updating every entity from the snapshot: daily.
 - The daily pricing check and, when due, the fetch and chart reading: daily, more often while charts are missing.
-- The consumption import: daily, plus a backfill of all history on the first run, pricing about a month of half-hours per chunk with `hourly_costs` in the executor.
+- The consumption import: daily just after the portal's learnt import time (`initData` alone every 30 minutes, then every 3 hours, while it's late), plus a backfill of all history on the first run, pricing about a month of half-hours per chunk with `hourly_costs` in the executor.
 - The bill card: on each dashboard load and date range change, through the `ecotricity_nz/bill` and `ecotricity_nz/bill_days` websocket commands (and `ecotricity_nz/icps` for its editor) and recorder statistics queries.
 - External statistics: one row an hour per dense series, so each new series adds about 8,760 rows a year.
 
@@ -314,7 +314,7 @@ Trigger: `coordinator.py`, `__init__.py`, `services.py`.
 
 ### STAT: usage and cost statistics
 
-Trigger: `costs.py`, `statistics.py`, `coordinator.py` (consumption and costs), `store.py` (`CostStore`).
+Trigger: `costs.py`, `statistics.py`, `schedule.py`, `coordinator.py` (consumption and costs), `store.py` (`CostStore`, `ImportScheduleStore`).
 
 - **STAT-01** `sum` is continuous: importing in two chunks, with a restart between, gives the same rows as one; nothing before the checkpoint is rewritten.
 - **STAT-02** Imports stop at the first recent gap within `CONSUMPTION_SETTLE_PERIOD`; `_scanned_until` doesn't lose a new series' first readings.
@@ -324,6 +324,7 @@ Trigger: `costs.py`, `statistics.py`, `coordinator.py` (consumption and costs), 
 - **STAT-06** Sparse series: no row for an empty hour unless the next hour adds something or it's the import's last hour; `total_electricity_cost` stays dense.
 - **STAT-07** Resume: from the statistic furthest behind; a new statistic starts at `async_earliest_priced_day` or after its side's latest costed hour; a plan change doesn't cost the old plan's hours again (`CostStore`, `CostStart`).
 - **STAT-08** Cost pricing runs in the executor and touches no Home Assistant state, and only days a published season covers are priced.
+- **STAT-09** The import schedule follows the portal's `lastImportDate` (`schedule.py`, `ImportScheduleStore`), never the time the entry loaded: a restart, the refresh action or a failed update doesn't move the next check, times either side of midnight and daylight saving changes are handled, and while late it rechecks with `initData` alone.
 
 ### CARD: bill card and its API
 

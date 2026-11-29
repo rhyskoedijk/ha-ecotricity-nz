@@ -52,16 +52,15 @@ from custom_components.ecotricity_nz.api.timeframes import (
 )
 from custom_components.ecotricity_nz.config_flow import EcotricityConfigFlow
 from custom_components.ecotricity_nz.const import (
-    CONF_GST_REGISTERED,
     CONF_INCLUDE_GST_EXPORT,
     CONF_INCLUDE_GST_IMPORT,
     CONF_PLAN_ID,
     CONSUMPTION_RECHECK_INTERVAL,
     CONSUMPTION_UPDATE_INTERVAL,
     DOMAIN,
+    EXPORT_GST_REGISTERED_ONLY_FROM,
     FAILURE_ISSUE_THRESHOLD,
     GST_FACTOR,
-    ISSUE_GST_REGISTRATION,
     LOGIN_REJECTED_GRACE,
     PRICING_FETCH_INTERVAL,
     PRICING_MISSING_CHART_RETRIES,
@@ -190,15 +189,15 @@ async def test_gst_options(
         config_entry,
         {
             CONF_INCLUDE_GST_IMPORT: import_gst,
-            CONF_GST_REGISTERED: True,
             CONF_INCLUDE_GST_EXPORT: export_gst,
             CONF_PLAN_ID: plan_id(TIME_OF_USE_PLAN),
         },
     )
 
-    # For a GST-registered customer, each side follows its own option; daily charges go with
-    # import. The prices are the plan's own, from its chart explained with its rates, in cents
-    # excluding GST.
+    # Import prices and daily charges follow the import option. Before the cutoff, everyone's
+    # export carries GST, so export prices include it even with the export option off. The
+    # prices are the plan's own, from its chart explained with its rates, in cents excluding
+    # GST.
     plan = find_plan(TIME_OF_USE_PLAN)
     local = WINTER_PEAK.astimezone(NZ)
     chart = chart_reading(chart_file(chart_name(plan, local.date())))
@@ -208,8 +207,9 @@ async def test_gst_options(
         return day_slots(rates, chart, chart, export=export).at(local).price
 
     daily = sum(charge.price for charge in daily_charges(plan, local.date()))
+    assert WINTER_PEAK.astimezone(NZ).date() < EXPORT_GST_REGISTERED_ONLY_FROM
     import_factor = GST_FACTOR if import_gst else 1.0
-    export_factor = GST_FACTOR if export_gst else 1.0
+    export_factor = GST_FACTOR
     assert float(_state(hass, "current_import_price")) == pytest.approx(
         price(export=False) * import_factor / 100, abs=1e-4
     )
@@ -245,11 +245,8 @@ async def test_export_price_drops_gst_at_the_cutoff_unless_gst_registered(
         await _setup(
             hass,
             config_entry,
-            {
-                **config_entry.options,
-                CONF_GST_REGISTERED: gst_registered,
-                CONF_INCLUDE_GST_EXPORT: gst_registered,
-            },
+            # The export option on says the customer is GST registered.
+            {**config_entry.options, CONF_INCLUDE_GST_EXPORT: gst_registered},
         )
         assert float(_state(hass, "current_export_price")) == pytest.approx(
             price(WINTER_PEAK) * GST_FACTOR / 100, abs=1e-4
@@ -268,14 +265,9 @@ async def test_export_price_drops_gst_at_the_cutoff_unless_gst_registered(
 
 
 @pytest.mark.usefixtures("mock_onboarding")
-async def test_entry_from_before_the_export_gst_option_gets_it_off_until_gst_registered(
-    hass: HomeAssistant,
-    config_entry: MockConfigEntry,
-    freezer: FrozenDateTimeFactory,
-    issue_registry: ir.IssueRegistry,
+async def test_entry_from_before_the_export_gst_option_gets_it_on(
+    hass: HomeAssistant, config_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
 ) -> None:
-    # Version 2 added export GST, on for everyone. Version 3 only offers it to GST-registered
-    # customers, and nobody has said they are yet, so it's off and a repair issue asks.
     freezer.move_to(WINTER_PEAK)
     old = MockConfigEntry(
         domain=config_entry.domain,
@@ -290,13 +282,8 @@ async def test_entry_from_before_the_export_gst_option_gets_it_off_until_gst_reg
     await hass.async_block_till_done(wait_background_tasks=True)
 
     assert old.version == EcotricityConfigFlow.VERSION
-    assert old.options[CONF_INCLUDE_GST_EXPORT] is False
+    assert old.options[CONF_INCLUDE_GST_EXPORT] is True
     assert old.options[CONF_INCLUDE_GST_IMPORT] is False
-    assert CONF_GST_REGISTERED not in old.options
-    issue = issue_registry.async_get_issue(DOMAIN, f"{ISSUE_GST_REGISTRATION}_{old.entry_id}")
-    assert issue is not None
-    assert issue.is_fixable
-    assert issue.translation_placeholders == {"icp": TEST_ICP}
 
 
 @pytest.mark.usefixtures("mock_onboarding")
@@ -784,10 +771,9 @@ async def test_options_flow_offers_the_plan_in_use_when_the_saved_one_is_unliste
     )
     await hass.async_block_till_done(wait_background_tasks=True)
 
-    # The test ICP exports, so the form also asks about GST registration, defaulting to not.
+    # GST on export is off unless the customer turns it on, being GST registered.
     assert config_entry.options == {
         CONF_INCLUDE_GST_IMPORT: False,
-        CONF_GST_REGISTERED: False,
         CONF_INCLUDE_GST_EXPORT: False,
         CONF_PLAN_ID: in_use.id,
     }
@@ -816,10 +802,9 @@ async def test_options_flow_while_setup_is_retrying(
     await hass.config_entries.async_setup(config_entry.entry_id)
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
 
-    # Plans and the ICP's registers aren't known, so only import GST is offered, and the chosen
-    # plan and GST registration are kept.
+    # Plans aren't known, so only the GST options are offered, and the chosen plan is kept.
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
-    assert list(result["data_schema"].schema) == [CONF_INCLUDE_GST_IMPORT]
+    assert list(result["data_schema"].schema) == [CONF_INCLUDE_GST_IMPORT, CONF_INCLUDE_GST_EXPORT]
     result = await hass.config_entries.options.async_configure(
         result["flow_id"], {CONF_INCLUDE_GST_IMPORT: False}
     )
@@ -827,7 +812,7 @@ async def test_options_flow_while_setup_is_retrying(
 
     assert config_entry.options == {
         CONF_INCLUDE_GST_IMPORT: False,
-        CONF_GST_REGISTERED: False,
+        CONF_INCLUDE_GST_EXPORT: False,
         CONF_PLAN_ID: plan_id(TIME_OF_USE_PLAN),
     }
 

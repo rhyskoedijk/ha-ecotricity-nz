@@ -8,7 +8,6 @@ from homeassistant.const import Platform
 from homeassistant.const import __version__ as HA_VERSION  # noqa: N812 - Home Assistant convention
 from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import (
     async_create_clientsession,
     async_get_clientsession,
@@ -118,35 +117,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcotricityConfigEntry) -
 async def async_migrate_entry(hass: HomeAssistant, entry: EcotricityConfigEntry) -> bool:
     """Bring an entry's options up to the current version.
 
-    Version 2 added the export GST option. Export prices left GST out before it, but it was on by
-    default, as Ecotricity's bills charged GST on export credits.
-
-    Version 3 asks whether the customer is GST registered, and only offers GST on export prices
-    to those who are, as from 2027 Ecotricity only pays it to them. Nobody has said yet, so
-    export GST is turned off, and a repair issue asks ICPs with export (see
-    `PricingCoordinator._check_gst_registration`). Until then, export prices show GST only on
-    the days everyone was paid it.
+    Version 2 added the export GST option. Export prices left GST out before it, but it's on by
+    default, as Ecotricity's bills charge GST on export credits.
     """
     if entry.version == 1:
         options = {CONF_INCLUDE_GST_EXPORT: DEFAULT_INCLUDE_GST, **entry.options}
         hass.config_entries.async_update_entry(entry, options=options, version=2)
         LOGGER.debug("Migrated config entry %s to version 2", entry.entry_id)
-    if entry.version == 2:  # noqa: PLR2004 - a config entry version
-        options = {**entry.options, CONF_INCLUDE_GST_EXPORT: False}
-        hass.config_entries.async_update_entry(entry, options=options, version=3)
-        LOGGER.debug("Migrated config entry %s to version 3", entry.entry_id)
     return True
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: EcotricityConfigEntry) -> None:
-    """Delete the saved pricing, where the costs start, and the entry's repair issues."""
+    """Delete the saved pricing, and where the costs start, when the entry is removed."""
     await PricingStore(hass, entry.entry_id).async_remove()
     await CostStore(hass, entry.entry_id).async_remove()
-    # Each issue's ID ends with the entry's ID (see `PricingCoordinator._raise_issue`).
-    suffix = f"_{entry.entry_id}"
-    for domain, issue_id in list(ir.async_get(hass).issues):
-        if domain == DOMAIN and issue_id.endswith(suffix):
-            ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: EcotricityConfigEntry) -> bool:

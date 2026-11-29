@@ -134,7 +134,7 @@ A scenario is likely if one of these shows it happens:
 - `docs/api.md` says Ecotricity's services do it, or lists it under "Unknowns" as something seen.
 - `tests/fixtures/network_price_categories.json` has the network or price category.
 - A calendar fact: New Zealand daylight saving ends on the first Sunday of April (03:00 goes back to 02:00, so 2027-04-04 and 2028-04-02) and starts on the last Sunday of September (02:00 goes forward to 03:00, so 2027-09-26); midnight; month and year end; 1 April, when pricing years usually start; a season's first and last day; leap day 2028-02-29; weekday to weekend changes.
-- Normal Home Assistant use: a restart or reload; an options change (another plan, the GST options, GST registration); reauthentication; a dropped connection to either site; the onboarding site refusing connections for a day; the portal rejecting a login; Home Assistant OS on slow ARM hardware; the Energy dashboard and the bill card with a date picker.
+- Normal Home Assistant use: a restart or reload; an options change (another plan, the GST options); reauthentication; a dropped connection to either site; the onboarding site refusing connections for a day; the portal rejecting a login; Home Assistant OS on slow ARM hardware; the Energy dashboard and the bill card with a date picker.
 - Normal customer variety: an ICP with or without an export register, with or without a portal login, on an anytime, time-of-use or solar plan, and on a plan whose network price category differs from the ICP's.
 
 Two config entries for the same ICP, a hand-edited `.storage` file, and a clock set wrongly are not likely.
@@ -265,7 +265,7 @@ Each check runs for a file in scope when the file matches its trigger. Checks ar
 Trigger: `tariff.py`, `sensor.py`, `api/models.py`, `api/parsers.py`.
 
 - **PRICE-01** Each slot's price is its supplier rate plus network rate plus anytime rates plus levies, in cents excluding GST, for every kept chart (`explained_chart`), and `shown_price` rounds the way the legend does.
-- **PRICE-02** GST: added to import prices and daily charges under `include_gst`, and to export prices on the days `export_carries_gst` gives (under `include_gst_export` for a `gst_registered` customer, and before `EXPORT_GST_REGISTERED_ONLY_FROM` for anyone else), in the state and every breakdown attribute; never both or neither. `include_gst_export` can't be on without `gst_registered`.
+- **PRICE-02** GST: added to import prices and daily charges under `include_gst`, and to export prices on the days `export_carries_gst` gives (every day with `include_gst_export` on, and before `EXPORT_GST_REGISTERED_ONLY_FROM` with it off), in the state and every breakdown attribute; never both or neither.
 - **PRICE-03** Signs: an export credit is negative in the state and in `supplier_rate`, `network_rate` and levy attributes.
 - **PRICE-04** Units: cents until `sensor.py` or `costs.py`, converted exactly once.
 - **PRICE-05** Network rates come from the ICP's registered price category (`_pricing_plan`, `billed_plan`), and charts are explained with the plan's own (`chart_network_rates`, `rebill`).

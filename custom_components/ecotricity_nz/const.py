@@ -16,13 +16,11 @@ CONF_PASSWORD: Final = "password"  # noqa: S105 - a config key, not a secret
 CONF_PLAN_ID: Final = "plan_id"
 # The import option's key is from before export had its own, so existing entries keep it.
 CONF_INCLUDE_GST_IMPORT: Final = "include_gst"
+# On means the customer is GST registered, so Ecotricity adds GST to their export payments.
 CONF_INCLUDE_GST_EXPORT: Final = "include_gst_export"
-# Only asked for ICPs with an export register. Until it's been answered it's taken as False, and
-# a repair issue asks for it (see `ISSUE_GST_REGISTRATION`).
-CONF_GST_REGISTERED: Final = "gst_registered"
 
 DEFAULT_INCLUDE_GST: Final = True
-DEFAULT_GST_REGISTERED: Final = False
+DEFAULT_INCLUDE_GST_EXPORT: Final = False
 GST_FACTOR: Final = 1.15
 # From this NZ day, Ecotricity only adds GST to export payments for customers who've told it
 # they're GST registered (clause 4.5 of its terms). Before it, every customer's export carried GST.
@@ -75,7 +73,6 @@ ISSUE_TOU_CHART: Final = "tou_chart_unreadable"
 ISSUE_PLAN_NOT_FOUND: Final = "plan_not_found"
 ISSUE_NETWORK_CATEGORY: Final = "network_category_mismatch"
 ISSUE_NETWORK_CATEGORY_UNPRICED: Final = "network_category_unpriced"
-ISSUE_GST_REGISTRATION: Final = "gst_registration"
 
 # 10 digits, 2 letters (network), 3 alphanumeric checksum characters.
 ICP_PATTERN: Final = re.compile(r"^\d{10}[A-Z]{2}[A-Z0-9]{3}$")

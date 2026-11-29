@@ -21,7 +21,6 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .const import (
-    CONF_INCLUDE_GST_EXPORT,
     CONF_INCLUDE_GST_IMPORT,
     DEFAULT_INCLUDE_GST,
     DOMAIN,
@@ -395,18 +394,19 @@ class _PricingEntity(EcotricityEntity[PricingCoordinator], SensorEntity):
         """Convert cents excluding GST to NZD.
 
         The sign is kept, so a cost is positive and a credit (most export rates) negative. The
-        import option adds GST to import prices and daily charges. Export carries GST only on the
-        days Ecotricity pays it (`export_carries_gst`): a GST-registered customer's export option
-        says whether to show it, and anyone else's export shows it until Ecotricity stops paying
-        it, as that's what they're paid.
+        import option adds GST to import prices and daily charges. Export carries GST on the days
+        Ecotricity pays it (`export_carries_gst`): every day for a GST-registered customer (the
+        export option on), and until Ecotricity stops paying it for anyone else, as that's what
+        they're paid.
         """
-        options = self.coordinator.config_entry.options
-        if not export:
-            include_gst = options.get(CONF_INCLUDE_GST_IMPORT, DEFAULT_INCLUDE_GST)
-        elif self.coordinator.gst_registered:
-            include_gst = options.get(CONF_INCLUDE_GST_EXPORT, DEFAULT_INCLUDE_GST)
+        if export:
+            include_gst = export_carries_gst(
+                self.coordinator.data.day, gst_registered=self.coordinator.gst_registered
+            )
         else:
-            include_gst = export_carries_gst(self.coordinator.data.day, gst_registered=False)
+            include_gst = self.coordinator.config_entry.options.get(
+                CONF_INCLUDE_GST_IMPORT, DEFAULT_INCLUDE_GST
+            )
         factor = GST_FACTOR if include_gst else 1.0
         # Adding 0.0 turns a zero credit's -0.0 into 0.0.
         return round(cents / 100 * factor, 4) + 0.0

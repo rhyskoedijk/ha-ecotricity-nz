@@ -34,18 +34,17 @@ from .api import (
 from .api.timeframes import ChartReadError, ChartReading, read_chart
 from .const import (
     BACKFILL_PAUSE_SECONDS,
-    CONF_GST_REGISTERED,
     CONF_ICP,
+    CONF_INCLUDE_GST_EXPORT,
     CONF_PLAN_ID,
     CONSUMPTION_CHUNK,
     CONSUMPTION_RECHECK_INTERVAL,
     CONSUMPTION_SETTLE_PERIOD,
     CONSUMPTION_UPDATE_INTERVAL,
-    DEFAULT_GST_REGISTERED,
+    DEFAULT_INCLUDE_GST_EXPORT,
     DOMAIN,
     FAILURE_ISSUE_THRESHOLD,
     ISSUE_ATTESTATION,
-    ISSUE_GST_REGISTRATION,
     ISSUE_NETWORK_CATEGORY,
     ISSUE_NETWORK_CATEGORY_UNPRICED,
     ISSUE_PLAN_NOT_FOUND,
@@ -695,7 +694,6 @@ class PricingCoordinator(DataUpdateCoordinator[PricingData]):
     def _price_day(self, snapshot: PricingSnapshot, day: date) -> PricingData:
         """Work out a day's prices and windows from saved pricing. Makes no requests."""
         plan = self._select_plan(snapshot.plans)
-        self._check_gst_registration(snapshot.icp)
         if self._priced is not None:
             priced_snapshot, priced_day, data = self._priced
             if priced_snapshot is snapshot and priced_day == day and data.plan is plan:
@@ -766,41 +764,23 @@ class PricingCoordinator(DataUpdateCoordinator[PricingData]):
             self._clear_issue(ISSUE_NETWORK_CATEGORY)
             self._raise_issue(ISSUE_NETWORK_CATEGORY_UNPRICED, placeholders)
 
-    def _check_gst_registration(self, icp: IcpDetails) -> None:
-        """Raise a repair issue asking whether the customer is GST registered, until answered.
-
-        Only an ICP with an export register is asked, as GST registration only changes what
-        export is paid. Until it's answered, the customer is taken not to be registered, as
-        Ecotricity does.
-        """
-        if icp.has_export and CONF_GST_REGISTERED not in self.config_entry.options:
-            self._raise_issue(
-                ISSUE_GST_REGISTRATION,
-                {"icp": icp.icp},
-                data={"entry_id": self.config_entry.entry_id},
-            )
-        else:
-            self._clear_issue(ISSUE_GST_REGISTRATION)
-
     @property
     def gst_registered(self) -> bool:
-        """Return whether the customer said they're GST registered, so export carries GST."""
-        return bool(self.config_entry.options.get(CONF_GST_REGISTERED, DEFAULT_GST_REGISTERED))
+        """Return whether the customer is GST registered, so export carries GST.
 
-    def _raise_issue(
-        self,
-        issue_id: str,
-        placeholders: dict[str, str] | None = None,
-        *,
-        data: dict[str, str | int | float | None] | None = None,
-    ) -> None:
-        """Raise a repair issue for this entry. One given `data` is fixable (see repairs.py)."""
+        The **Include GST in export prices** option says so: only a GST-registered customer
+        should turn it on.
+        """
+        return bool(
+            self.config_entry.options.get(CONF_INCLUDE_GST_EXPORT, DEFAULT_INCLUDE_GST_EXPORT)
+        )
+
+    def _raise_issue(self, issue_id: str, placeholders: dict[str, str] | None = None) -> None:
         ir.async_create_issue(
             self.hass,
             DOMAIN,
             f"{issue_id}_{self.config_entry.entry_id}",
-            data=data,
-            is_fixable=data is not None,
+            is_fixable=False,
             severity=ir.IssueSeverity.WARNING,
             translation_key=issue_id,
             translation_placeholders=placeholders,

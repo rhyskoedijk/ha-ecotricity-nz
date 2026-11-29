@@ -19,7 +19,6 @@ from custom_components.ecotricity_nz.api import (
 )
 from custom_components.ecotricity_nz.const import (
     CONF_ACCOUNT_NUMBER,
-    CONF_GST_REGISTERED,
     CONF_ICP,
     CONF_INCLUDE_GST_EXPORT,
     CONF_INCLUDE_GST_IMPORT,
@@ -62,47 +61,29 @@ async def test_user_without_credentials_picks_plan(hass: HomeAssistant) -> None:
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {CONF_ICP: TEST_ICP}
-    # The test ICP exports, so it's asked about GST registration, and isn't by default.
+    # GST on export is only for GST-registered customers, so it's off unless turned on.
     assert result["options"] == {
         CONF_INCLUDE_GST_IMPORT: True,
-        CONF_GST_REGISTERED: False,
         CONF_INCLUDE_GST_EXPORT: False,
         CONF_PLAN_ID: plan_id(ANYTIME_PLAN),
     }
     assert result["result"].unique_id == TEST_ICP
 
 
-async def test_gst_registered_customer_sees_gst_on_export_by_default(hass: HomeAssistant) -> None:
+async def test_icp_with_export_can_turn_on_gst_on_export_during_setup(hass: HomeAssistant) -> None:
     flow_id = await _start(hass)
-    await hass.config_entries.flow.async_configure(flow_id, {CONF_ICP: TEST_ICP})
+    result = await hass.config_entries.flow.async_configure(flow_id, {CONF_ICP: TEST_ICP})
+    assert CONF_INCLUDE_GST_EXPORT in result["data_schema"].schema
 
     result = await hass.config_entries.flow.async_configure(
-        flow_id, {CONF_PLAN_ID: plan_id(ANYTIME_PLAN), CONF_GST_REGISTERED: True}
+        flow_id, {CONF_PLAN_ID: plan_id(ANYTIME_PLAN), CONF_INCLUDE_GST_EXPORT: True}
     )
 
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["options"][CONF_GST_REGISTERED] is True
     assert result["options"][CONF_INCLUDE_GST_EXPORT] is True
 
 
-async def test_gst_on_export_needs_gst_registration(hass: HomeAssistant) -> None:
-    flow_id = await _start(hass)
-    await hass.config_entries.flow.async_configure(flow_id, {CONF_ICP: TEST_ICP})
-
-    result = await hass.config_entries.flow.async_configure(
-        flow_id,
-        {
-            CONF_PLAN_ID: plan_id(ANYTIME_PLAN),
-            CONF_GST_REGISTERED: False,
-            CONF_INCLUDE_GST_EXPORT: True,
-        },
-    )
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["errors"] == {CONF_INCLUDE_GST_EXPORT: "export_gst_not_registered"}
-
-
-async def test_icp_without_export_isnt_asked_about_gst_registration(
+async def test_icp_without_export_isnt_asked_about_gst_on_export(
     hass: HomeAssistant, mock_onboarding: MagicMock
 ) -> None:
     icp = mock_onboarding.async_get_icp.return_value
@@ -112,12 +93,11 @@ async def test_icp_without_export_isnt_asked_about_gst_registration(
     flow_id = await _start(hass)
 
     result = await hass.config_entries.flow.async_configure(flow_id, {CONF_ICP: TEST_ICP})
-    assert CONF_GST_REGISTERED not in result["data_schema"].schema
+    assert CONF_INCLUDE_GST_EXPORT not in result["data_schema"].schema
 
     result = await hass.config_entries.flow.async_configure(
         flow_id, {CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
     )
-    assert CONF_GST_REGISTERED not in result["options"]
     assert result["options"][CONF_INCLUDE_GST_EXPORT] is False
 
 

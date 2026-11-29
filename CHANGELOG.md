@@ -4,7 +4,8 @@
 
 ### Breaking changes
 
-- **From 1 January 2027, export prices and costs only include GST if you're GST registered.** Ecotricity has told customers it should only have been adding GST to export payments for GST-registered customers, and from 2027 it will only do that for customers who have given it their GST number. **Include GST in export prices** now means you're GST registered: turn it on only if you are and have given Ecotricity your GST number. It was on by default, so **if you're not GST registered, turn it off before 1 January 2027.** With it off, export prices include GST until the end of 2026 and leave it out from New Zealand midnight on 1 January 2027, and the export cost statistic and bill card do the same. With it on, they include GST every day. New installs have it off, and setup offers it for ICPs with an export register.
+- **From 1 January 2027, export prices and costs only include GST if you're GST registered.** Ecotricity has told customers it should only have been adding GST to export payments for GST-registered customers, and from 2027 it will only do that for customers who have given it their GST number. **Include GST in export prices** is replaced by **I am GST-registered**, which starts off for everyone, as Ecotricity takes customers not to be registered. **If you're GST registered, turn it on in the options before 1 January 2027**; a repair notice reminds you, and you can ignore it if you're not. Export prices, the export cost statistic and the bill card include GST until the end of 2026 whatever it's set to, and from New Zealand midnight on 1 January 2027 only if it's on. Setup asks it for ICPs with an export register.
+- **Import prices and daily charges always include GST**, as your bill charges it. The **Include GST in import prices** option has been removed, and the time-of-use chart is always the GST-inclusive one.
 
 ### Improvements
 

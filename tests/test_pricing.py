@@ -31,7 +31,6 @@ from custom_components.ecotricity_nz.api.parsers import (
 )
 from custom_components.ecotricity_nz.api.timeframes import ChartReading, read_chart
 from custom_components.ecotricity_nz.const import (
-    CONF_INCLUDE_GST_IMPORT,
     CONF_PLAN_ID,
     PRICING_CHECK_INTERVAL,
     PRICING_FETCH_INTERVAL,
@@ -272,7 +271,7 @@ async def test_choosing_another_plan_fetches(
 
     # Its charts weren't downloaded with the last fetch, so they're fetched now.
     hass.config_entries.async_update_entry(
-        config_entry, options={CONF_INCLUDE_GST_IMPORT: True, CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
+        config_entry, options={CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
     )
     await _reload(hass, config_entry)
     assert mock_onboarding.async_get_icp.await_count == calls + 1
@@ -292,7 +291,7 @@ async def test_setup_retries_when_another_plans_pricing_cant_be_fetched(
     # The saved charts are the old plan's, so the new plan can't be priced from them.
     mock_onboarding.async_get_icp.side_effect = EcotricityConnectionError("down")
     hass.config_entries.async_update_entry(
-        config_entry, options={CONF_INCLUDE_GST_IMPORT: True, CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
+        config_entry, options={CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
     )
     await hass.config_entries.async_reload(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -375,7 +374,7 @@ async def test_setup_retries_for_another_plan_back_off_between_fetches(
     await _setup(hass, config_entry)
     mock_onboarding.async_get_icp.side_effect = EcotricityConnectionError("down")
     hass.config_entries.async_update_entry(
-        config_entry, options={CONF_INCLUDE_GST_IMPORT: True, CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
+        config_entry, options={CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
     )
     await hass.config_entries.async_reload(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -479,7 +478,7 @@ async def test_another_plan_is_fetched_before_home_assistant_has_started(
 
     hass.set_state(CoreState.not_running)
     hass.config_entries.async_update_entry(
-        config_entry, options={CONF_INCLUDE_GST_IMPORT: True, CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
+        config_entry, options={CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
     )
     await _reload(hass, config_entry)
     assert mock_onboarding.async_get_icp.await_count == calls + 1

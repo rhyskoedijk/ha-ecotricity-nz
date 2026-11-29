@@ -20,11 +20,11 @@
         "description": "Choose the Ecotricity plan this ICP is currently on. You can change this later in the integration's options.",
         "data": {
           "plan_id": "Plan",
-          "include_gst_export": "Include GST in export prices"
+          "gst_registered": "I am GST-registered"
         },
         "data_description": {
           "plan_id": "The plans Ecotricity offers for this ICP, by the names on its website. Prices are based on the plan you choose.",
-          "include_gst_export": "Only turn this on if you're GST registered and have given Ecotricity your GST number. From 1 January 2027, Ecotricity only adds 15% GST to export payments for GST-registered customers. Turning it on adds GST to export prices and export costs."
+          "gst_registered": "Only turn this on if you're GST registered and have given Ecotricity your GST number. From 1 January 2027, Ecotricity only adds GST to export payments for GST-registered customers, so this decides whether export prices and costs include GST from then on. Before that date, everyone's export includes GST."
         }
       },
       "reauth_confirm": {
@@ -71,16 +71,17 @@
       "init": {
         "title": "Ecotricity options",
         "data": {
-          "include_gst": "Include GST in import prices",
-          "include_gst_export": "Include GST in export prices",
+          "gst_registered": "I am GST-registered",
           "plan_id": "Plan"
         },
         "data_description": {
-          "include_gst": "Add 15% GST to import prices and daily charges, as you're billed.",
-          "include_gst_export": "Only turn this on if you're GST registered and have given Ecotricity your GST number. From 1 January 2027, Ecotricity only adds 15% GST to export payments for GST-registered customers. Turning it on adds GST to export prices and export costs.",
+          "gst_registered": "Only turn this on if you're GST registered and have given Ecotricity your GST number. From 1 January 2027, Ecotricity only adds GST to export payments for GST-registered customers, so this decides whether export prices and costs include GST from then on. Before that date, everyone's export includes GST.",
           "plan_id": "The Ecotricity plan this ICP is currently on. Prices are based on this plan."
         }
       }
+    },
+    "abort": {
+      "not_loaded": "The options can be changed once the integration has finished loading. Try again shortly."
     }
   },
   "entity": {
@@ -306,6 +307,10 @@
     "network_category_unpriced": {
       "title": "Network prices for {plan} may not match your bill",
       "description": "Ecotricity lists {plan} with the network's {plan_category} rates, but the registry has your ICP on {icp_category}, and the network charges that category's rates. None of the plans Ecotricity lists for your ICP has the {icp_category} rates, so prices are still worked out with the {plan_category} ones and the network part of your bill may differ. Ask Ecotricity to have your ICP moved to {plan_category}, or choose a plan for {icp_category} in the integration's options."
+    },
+    "gst_registration": {
+      "title": "Are you GST registered? ({title})",
+      "description": "From 1 January 2027, Ecotricity only adds GST to export payments for customers who are GST registered and have given it their GST number. The integration now takes you not to be GST registered, so from then on your export prices and costs leave GST out.\n\nIf you're GST registered, turn on **I am GST-registered** in the integration's options before 1 January 2027. If you're not, you can ignore this notice."
     }
   },
   "services": {

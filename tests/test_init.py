@@ -841,6 +841,8 @@ async def test_options_flow_offers_the_plan_in_use_when_the_saved_one_is_unliste
     in_use = config_entry.runtime_data.pricing.data.plan
 
     result = await hass.config_entries.options.async_init(config_entry.entry_id)
+    # GST registration comes after the plan.
+    assert list(result["data_schema"].schema) == [CONF_PLAN_ID, CONF_GST_REGISTERED]
     defaults = {str(key): key.default() for key in result["data_schema"].schema}
     assert defaults[CONF_PLAN_ID] == in_use.id
     result = await hass.config_entries.options.async_configure(

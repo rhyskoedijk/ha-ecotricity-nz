@@ -71,7 +71,7 @@ async def test_user_without_credentials_picks_plan(hass: HomeAssistant) -> None:
 async def test_icp_with_export_can_say_its_gst_registered_during_setup(hass: HomeAssistant) -> None:
     flow_id = await _start(hass)
     result = await hass.config_entries.flow.async_configure(flow_id, {CONF_ICP: TEST_ICP})
-    assert CONF_GST_REGISTERED in result["data_schema"].schema
+    assert list(result["data_schema"].schema) == [CONF_PLAN_ID, CONF_GST_REGISTERED]
 
     result = await hass.config_entries.flow.async_configure(
         flow_id, {CONF_PLAN_ID: plan_id(ANYTIME_PLAN), CONF_GST_REGISTERED: True}

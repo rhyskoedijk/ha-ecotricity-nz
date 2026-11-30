@@ -300,7 +300,13 @@ class EcotricityOptionsFlow(OptionsFlowWithReload):
         if entry.state is not ConfigEntryState.LOADED:
             return self.async_abort(reason="not_loaded")
         data = entry.runtime_data.pricing.data
-        schema: dict[probatio.Marker, Any] = {}
+        # A saved plan that's no longer listed isn't among the choices, so default to the plan in
+        # use (the site's default) or the form can't be submitted unchanged.
+        saved = entry.options.get(CONF_PLAN_ID)
+        default = saved if saved and data.plans.find(saved) else data.plan.id
+        schema: dict[probatio.Marker, Any] = {
+            probatio.Required(CONF_PLAN_ID, default=default): _plan_selector(data.plans)
+        }
         if data.icp.has_export:
             schema[
                 probatio.Required(
@@ -308,9 +314,4 @@ class EcotricityOptionsFlow(OptionsFlowWithReload):
                     default=entry.options.get(CONF_GST_REGISTERED, DEFAULT_GST_REGISTERED),
                 )
             ] = bool
-        # A saved plan that's no longer listed isn't among the choices, so default to the plan in
-        # use (the site's default) or the form can't be submitted unchanged.
-        saved = entry.options.get(CONF_PLAN_ID)
-        default = saved if saved and data.plans.find(saved) else data.plan.id
-        schema[probatio.Required(CONF_PLAN_ID, default=default)] = _plan_selector(data.plans)
         return self.async_show_form(step_id="init", data_schema=probatio.Schema(schema))

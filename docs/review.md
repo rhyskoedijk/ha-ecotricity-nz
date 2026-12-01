@@ -134,7 +134,7 @@ A scenario is likely if one of these shows it happens:
 - `docs/api.md` says Ecotricity's services do it, or lists it under "Unknowns" as something seen.
 - `tests/fixtures/network_price_categories.json` has the network or price category.
 - A calendar fact: New Zealand daylight saving ends on the first Sunday of April (03:00 goes back to 02:00, so 2027-04-04 and 2028-04-02) and starts on the last Sunday of September (02:00 goes forward to 03:00, so 2027-09-26); midnight; month and year end; 1 April, when pricing years usually start; a season's first and last day; leap day 2028-02-29; weekday to weekend changes.
-- Normal Home Assistant use: a restart or reload; an options change (another plan, the GST options); reauthentication; a dropped connection to either site; the onboarding site refusing connections for a day; the portal rejecting a login; Home Assistant OS on slow ARM hardware; the Energy dashboard and the bill card with a date picker.
+- Normal Home Assistant use: a restart or reload; an options change (another plan, GST registration); reauthentication; a dropped connection to either site; the onboarding site refusing connections for a day; the portal rejecting a login; Home Assistant OS on slow ARM hardware; the Energy dashboard and the bill card with a date picker.
 - Normal customer variety: an ICP with or without an export register, with or without a portal login, on an anytime, time-of-use or solar plan, and on a plan whose network price category differs from the ICP's.
 
 Two config entries for the same ICP, a hand-edited `.storage` file, and a clock set wrongly are not likely.
@@ -265,7 +265,7 @@ Each check runs for a file in scope when the file matches its trigger. Checks ar
 Trigger: `tariff.py`, `sensor.py`, `api/models.py`, `api/parsers.py`.
 
 - **PRICE-01** Each slot's price is its supplier rate plus network rate plus anytime rates plus levies, in cents excluding GST, for every kept chart (`explained_chart`), and `shown_price` rounds the way the legend does.
-- **PRICE-02** GST: added to import prices and daily charges under `include_gst`, to export prices under `include_gst_export`, in the state and every breakdown attribute; never both or neither.
+- **PRICE-02** GST: always added to import prices and daily charges, and to export prices on the days `export_carries_gst` gives (every day before `EXPORT_GST_REGISTERED_ONLY_FROM`, and after it only with `gst_registered` on), in the state and every breakdown attribute.
 - **PRICE-03** Signs: an export credit is negative in the state and in `supplier_rate`, `network_rate` and levy attributes.
 - **PRICE-04** Units: cents until `sensor.py` or `costs.py`, converted exactly once.
 - **PRICE-05** Network rates come from the ICP's registered price category (`_pricing_plan`, `billed_plan`), and charts are explained with the plan's own (`chart_network_rates`, `rebill`).
@@ -319,7 +319,7 @@ Trigger: `costs.py`, `statistics.py`, `schedule.py`, `coordinator.py` (consumpti
 - **STAT-01** `sum` is continuous: importing in two chunks, with a restart between, gives the same rows as one; nothing before the checkpoint is rewritten.
 - **STAT-02** Imports stop at the first recent gap within `CONSUMPTION_SETTLE_PERIOD`; `_scanned_until` doesn't lose a new series' first readings.
 - **STAT-03** Daylight saving end imports both 02:00 hours separately; daylight saving start makes no hour for the skipped one.
-- **STAT-04** Costs: every `cost_keys` key has a value in every priced hour; parts exclude GST; `total_electricity_cost` is usage, levies, daily charges and GST; `total_electricity_compensation` is export and its GST with the sign flipped; loss factors multiply only Ecotricity's rates, consumption on import and generation on export.
+- **STAT-04** Costs: every `cost_keys` key has a value in every priced hour; parts exclude GST; `total_electricity_cost` is usage, levies, daily charges and GST; `total_electricity_compensation` is export with the sign flipped, plus its GST in the hours `export_carries_gst` gives; loss factors multiply only Ecotricity's rates, consumption on import and generation on export.
 - **STAT-05** Daily charges spread over 23, 24 and 25 hour days add up to one day's charge.
 - **STAT-06** Sparse series: no row for an empty hour unless the next hour adds something or it's the import's last hour; `total_electricity_cost` stays dense.
 - **STAT-07** Resume: from the statistic furthest behind; a new statistic starts at `async_earliest_priced_day` or after its side's latest costed hour; a plan change doesn't cost the old plan's hours again (`CostStore`, `CostStart`).
@@ -333,7 +333,7 @@ Trigger: `frontend/src/**`, `websocket_api.py`, `card.py`.
 - **CARD-01** Ranges start at NZ midnight (`billingPeriodStart`) and are widened to whole hours (`wholeHours`) before asking the recorder.
 - **CARD-02** Daily rates divide by `bill_days`' charged days, not the range's length.
 - **CARD-03** Line labels come from `lineLabel` and the websocket's kind, part and period, never the plan's descriptions.
-- **CARD-04** The total adds GST on both sides; credits show negative.
+- **CARD-04** The total adds GST on import, and on export only before `export_gst_until`; credits show negative.
 - **CARD-05** No element is defined at the bundle entry's top level, and the card follows an `energy-date-selection` card's `collection_key`.
 - **CARD-06** The websocket commands make no requests and return statistic IDs that exist for the saved plan.
 

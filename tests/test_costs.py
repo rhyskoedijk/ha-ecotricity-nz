@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, time, timedelta
 import pytest
 
 from custom_components.ecotricity_nz.api import IntervalReading, RateUnit
+from custom_components.ecotricity_nz.const import EXPORT_GST_REGISTERED_ONLY_FROM
 from custom_components.ecotricity_nz.costs import (
     EXPORT_TOTALS,
     IMPORT_TOTALS,
@@ -19,6 +20,7 @@ from custom_components.ecotricity_nz.costs import (
     charged_days,
     cost_keys,
     cost_label,
+    export_carries_gst,
     hourly_costs,
     is_line_energy,
     levy_key,
@@ -110,6 +112,7 @@ def _costs(
     import_loss_factor: float = 1.0,
     export_loss_factor: float = 1.0,
     settled_before: datetime = SETTLED,
+    gst_registered: bool = False,
 ) -> dict[str, dict[datetime, float]]:
     priced = days or {}
     return hourly_costs(
@@ -121,6 +124,7 @@ def _costs(
         import_loss_factor=import_loss_factor,
         export_loss_factor=export_loss_factor,
         settled_before=settled_before,
+        gst_registered=gst_registered,
     )
 
 
@@ -207,6 +211,58 @@ def test_gst_is_added_to_import_daily_charges_and_export() -> None:
     assert costs[TOTAL_ELECTRICITY_COMPENSATION][hour] == pytest.approx(-credit * 1.15)
     alone = _costs(_readings(DAY), days=PRICED)
     assert costs[TOTAL_ELECTRICITY_COST] == alone[TOTAL_ELECTRICITY_COST]
+
+
+AFTER_CUTOFF = EXPORT_GST_REGISTERED_ONLY_FROM + timedelta(days=10)
+
+
+@pytest.mark.parametrize(
+    ("day", "gst_registered", "gst"),
+    [
+        pytest.param(DAY, False, 1.15, id="before the cutoff, not registered"),
+        pytest.param(AFTER_CUTOFF, False, 1.0, id="after the cutoff, not registered"),
+        pytest.param(AFTER_CUTOFF, True, 1.15, id="after the cutoff, registered"),
+    ],
+)
+def test_export_carries_gst_until_the_cutoff_unless_gst_registered(
+    day: date, gst_registered: bool, gst: float
+) -> None:
+    priced = {day: PRICED[DAY]}
+    costs = _costs(_readings(day), _readings(day), priced, gst_registered=gst_registered)
+
+    hour = datetime.combine(day, time(8), NZ).astimezone(UTC)
+    credit = 2 * EXPORT_CREDIT.price / 100
+    assert costs[CREDIT_LINE][hour] == pytest.approx(credit)
+    assert costs[TOTAL_ELECTRICITY_COMPENSATION][hour] == pytest.approx(-credit * gst)
+    # Import always carries GST, registered or not.
+    energy = 2 * (SUPPLIER.price + NETWORK.price + LEVY.price) / 100
+    daily = sum(charge.price for charge in DAILY) / 24 / 100
+    assert costs[TOTAL_ELECTRICITY_COST][hour] == pytest.approx((energy + daily) * 1.15)
+
+
+def test_export_stops_carrying_gst_at_nz_midnight_on_the_cutoff() -> None:
+    last = EXPORT_GST_REGISTERED_ONLY_FROM - timedelta(days=1)
+    priced = dict.fromkeys((last, EXPORT_GST_REGISTERED_ONLY_FROM), PRICED[DAY])
+    readings = _readings(last) + _readings(EXPORT_GST_REGISTERED_ONLY_FROM)
+    costs = _costs(readings, readings, priced)
+
+    cutoff = datetime.combine(EXPORT_GST_REGISTERED_ONLY_FROM, time.min, NZ).astimezone(UTC)
+    credit = 2 * EXPORT_CREDIT.price / 100
+    compensation = costs[TOTAL_ELECTRICITY_COMPENSATION]
+    assert compensation[cutoff - timedelta(hours=1)] == pytest.approx(-credit * 1.15)
+    assert compensation[cutoff] == pytest.approx(-credit)
+
+
+@pytest.mark.parametrize(
+    ("day", "registered", "expected"),
+    [
+        (EXPORT_GST_REGISTERED_ONLY_FROM - timedelta(days=1), False, True),
+        (EXPORT_GST_REGISTERED_ONLY_FROM, False, False),
+        (EXPORT_GST_REGISTERED_ONLY_FROM, True, True),
+    ],
+)
+def test_export_carries_gst(day: date, registered: bool, expected: bool) -> None:
+    assert export_carries_gst(day, gst_registered=registered) is expected
 
 
 def test_lines_levies_and_daily_charges_add_up_to_the_energy_dashboards_totals() -> None:
@@ -341,6 +397,7 @@ def test_each_rate_is_a_bill_line_charged_on_its_own_usage() -> None:
         import_loss_factor=1.0,
         export_loss_factor=1.0,
         settled_before=SETTLED,
+        gst_registered=False,
     )
 
     expected: dict[str, dict[datetime, float]] = defaultdict(lambda: defaultdict(float))
@@ -378,6 +435,7 @@ def test_two_rates_in_one_bucket_are_one_line_charged_on_the_usage_once() -> Non
         import_loss_factor=1.0,
         export_loss_factor=1.0,
         settled_before=SETTLED,
+        gst_registered=False,
     )
 
     hour = datetime.combine(DAY, time(8), NZ).astimezone(UTC)
@@ -459,6 +517,7 @@ def test_export_without_export_statistics_is_left_out() -> None:
         import_loss_factor=1.0,
         export_loss_factor=1.0,
         settled_before=SETTLED,
+        gst_registered=False,
     )
 
     assert not (EXPORT_TOTALS | KEYS.export_lines) & costs.keys()

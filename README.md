@@ -33,15 +33,20 @@ In Home Assistant, go to **Settings > Marketplace** and search for **Ecotricity 
 
 Your ICP number alone gets you the pricing and TOU sensors. Adding your portal login as well gets you the usage sensors and the usage and cost statistics.
 
-Next, choose the Ecotricity plan for your ICP. Ecotricity's data doesn't reliably say which plan you're currently on, so you need to pick it yourself.
+Next, choose the Ecotricity plan for your ICP. Ecotricity's data doesn't reliably say which plan you're currently on, so you need to pick it yourself. If your ICP has an export register, you're also asked whether you're GST registered (see below).
 
-Once the integration is set up, these can be changed under <kbd>Options</kbd> (the cog on the integration):
+Once the integration is set up, these can be changed under <kbd>Options</kbd> (the cog on the integration), once it has finished loading:
 
-- **Include GST in import prices**: adds GST to import prices and daily charges. On by default.
-- **Include GST in export prices**: adds GST to export prices. On by default. Ecotricity's bills charge GST on export credits, even for residential customers who aren't GST-registered.
+- **I am GST-registered**: only shown if your ICP has an export register. Turn it on only if you're GST registered and have given Ecotricity your GST number. Off by default.
 - **Plan**: the Ecotricity plan your ICP is on. Change it here if you switch plans.
 
-The **Current time-of-use chart** follows the import option for both import and export, as Ecotricity's charts add GST to both or neither. With only one of the options on, one side of the chart differs from its price sensors by the GST.
+Import prices and daily charges always include GST, as your bill charges it.
+
+Until 31 December 2026, Ecotricity added GST to every customer's export payments. From 1 January 2027, it only adds it for customers who are GST registered and have given it their GST number (clause 4.5 of its terms of use). So your export prices, the export cost statistic and the bill card include GST until the end of 2026 whatever you've set. From New Zealand midnight on 1 January 2027, they include it only if **I am GST-registered** is on.
+
+Installs from before this change start as not GST registered, as Ecotricity takes customers to be, and a repair notice asks you to turn on **I am GST-registered** in the options if you are. If you're not GST registered, you can ignore it. It goes once you save the options.
+
+The **Current time-of-use chart** is always Ecotricity's GST-inclusive chart, which adds GST to its export prices too. From 2027, if you're not GST registered, those are higher than you're paid.
 
 To change or remove your portal login later, use <kbd>Reconfigure</kbd> on the integration. If the Ecotricity portal keeps rejecting the configured login for three hours, Home Assistant will ask you to sign in again via a repair task. The portal sometimes refuses a correct login for a few minutes, so shorter rejections are just retried.
 
@@ -142,9 +147,9 @@ Each half-hour of usage is also priced with the rates that applied to it, and th
 | `ecotricity_nz:0000123456ab1c2_line_export_supplier_<code>`    | Ecotricity &lt;ICP&gt; line (export supplier &lt;code&gt;) | NZD  | Ecotricity's export rate for the `<code>` period, on what you exported in that period plus line losses (the **Network export loss factor**), the same way as import. A credit, so it's negative. The export statistics are only created if your ICP has an export register. |
 | `ecotricity_nz:0000123456ab1c2_line_<side>_<party>_<code>_energy` | Ecotricity &lt;ICP&gt; line (&lt;side&gt; &lt;party&gt; &lt;code&gt;) energy | kWh  | For each of the four kinds of line above (`<side>` is `import` or `export`, `<party>` is `network` or `supplier`), the kWh it was charged on, without line losses. |
 | `ecotricity_nz:0000123456ab1c2_total_electricity_cost`         | Ecotricity &lt;ICP&gt; total electricity cost              | NZD  | Everything you're charged for using electricity: your usage, the levies, the daily charges and GST. For the Energy dashboard.                                                                                                                                               |
-| `ecotricity_nz:0000123456ab1c2_total_electricity_compensation` | Ecotricity &lt;ICP&gt; total electricity compensation      | NZD  | Every export amount and its GST, with the sign flipped so a credit is positive, as the Energy dashboard expects. Only created if your ICP has an export register.                                                                                                           |
+| `ecotricity_nz:0000123456ab1c2_total_electricity_compensation` | Ecotricity &lt;ICP&gt; total electricity compensation      | NZD  | Every export amount and its GST, where you're paid it, with the sign flipped so a credit is positive, as the Energy dashboard expects. Only created if your ICP has an export register. |
 
-The daily charges, the levies and the bill lines exclude GST, whatever the integration's **Include GST** options are set to, and together they add up to your bill's "before GST" subtotal, export credits included. Your bill then charges GST on that total. Only the two "total electricity cost" and "total electricity compensation" statistics for the Energy dashboard include GST. Anything else you might want, such as everything the network charged, the GST or the bill's total, is a sum of these, so it isn't stored again; the bill card works it out for you. Like the price sensors, export keeps its sign, so a credit is negative and is drawn below zero in a chart, and a network that charges you for exporting shows a positive cost.
+The daily charges, the levies and the bill lines exclude GST, and together they add up to your bill's "before GST" subtotal, export credits included. Your bill then adds GST: on that total while export carries GST, and on the charges alone, with export credits taken off afterwards, once it doesn't (from 1 January 2027, unless you're GST registered). Each hour's export compensation follows whether you were paid GST on export then, so hours already costed keep the GST they were costed with if you change **I am GST-registered** later. Only the two "total electricity cost" and "total electricity compensation" statistics for the Energy dashboard include GST. Anything else you might want, such as everything the network charged, the GST or the bill's total, is a sum of these, so it isn't stored again; the bill card works it out for you. Like the price sensors, export keeps its sign, so a credit is negative and is drawn below zero in a chart, and a network that charges you for exporting shows a positive cost.
 
 Costs are worked out from the pricing the integration has saved, so they only go back as far as that pricing does: the start of the current pricing year (usually 1 April, but sometimes earlier). To price the earlier seasons of the year, the integration downloads their time-of-use charts once each. Usage from before then isn't given costs. Costs wait for a day whose prices can't be worked out yet (e.g. its chart data can't be read) the same way usage waits for a missing reading.
 
@@ -167,7 +172,7 @@ Usage data is imported from the Ecotricity customer portal once a day. The porta
    - **Ecotricity &lt;ICP&gt; imported** as your energy import sensor.
    - **Ecotricity &lt;ICP&gt; exported** as your energy export sensor, if you export.
 1. To see costs, choose **Use an entity tracking the total costs** for the import, and pick **Ecotricity &lt;ICP&gt; total electricity cost**. It includes the daily charges, usage charges and GST, as your Ecotricity bill does.
-1. If you export, choose **Use an entity tracking the total received money** for the export, and pick **Ecotricity &lt;ICP&gt; total electricity compensation**. Unlike the other cost statistics, this is positive for a credit, as the Energy dashboard counts money received as positive and takes it off your costs. It includes GST, as your Ecotricity bill does.
+1. If you export, choose **Use an entity tracking the total received money** for the export, and pick **Ecotricity &lt;ICP&gt; total electricity compensation**. Unlike the other cost statistics, this is positive for a credit, as the Energy dashboard counts money received as positive and takes it off your costs. It includes GST where your Ecotricity bill does: up to the end of 2026 for everyone, and after that only if you're GST registered.
 
 Usage data may lag behind by a day or two, depending on when Ecotricity receives and processes your meter data.
 
@@ -331,7 +336,7 @@ cards:
 
 Daily charges count only the days whose usage has been imported, since that's when they're charged: a month that's only been imported to the 23rd shows 23 days, at the same daily rate as the **Daily charge** sensor shows without GST.
 
-Rates are averages over the range, so they can differ a little from your bill's when a rate changed partway through it. Lines your plan has but that charged nothing in the range are left out. Like your bill, every line excludes GST, whatever the integration's **Include GST** options (which are for the sensors): the card adds up the total charges excluding GST, with export credits taken off, then shows the GST on that total and the total including it. When your credits outweigh your charges, the GST is a credit too, as on your bill. Credits are shown in brackets.
+Rates are averages over the range, so they can differ a little from your bill's when a rate changed partway through it. Lines your plan has but that charged nothing in the range are left out. Like your bill, every line excludes GST: the card adds up the total charges excluding GST, with export credits taken off, then shows the GST and the total including it. GST is charged on the total, export credits included, where export carried GST, and on the charges alone where it didn't (from 1 January 2027, unless you're GST registered). When your credits outweigh your charges and export carries GST, the GST is a credit too, as on your bill. Credits are shown in brackets.
 
 ## Using it in automations
 
@@ -381,6 +386,8 @@ automation:
 - Usage from the last day or two of a pricing year (usually 31 March) arrives after the new year's pricing is fetched. If Ecotricity stops listing last year's rates by then, those hours get no costs.
 - The **Daily charge** leaves out capacity charges, which some networks (such as Scanpower) charge per kVA of your connection's capacity instead of a daily network charge. Ecotricity doesn't publish your connection's kVA, so the integration can't work them out. If this affects you, please open an issue or a discussion so we can work out what's needed.
 - The bill card's lines are your current plan's rates. Costs from a plan you've since left are still in the totals, shown together on an **Earlier Plans** line under Other Charges rather than a line per rate.
+- Costs and the bill card only cover your usage, daily charges and levies. Ecotricity's one-off fees (a late payment fee, paper invoices, site visits and the like), and any adjustment to a bill from an estimated reading, aren't included.
+- If you're not GST registered, Ecotricity says it may recover GST it paid on export that wasn't owed. Hours before 2027 keep the GST you were paid on export then, so if Ecotricity ever takes any of it back, your bill will differ from the costs for those months.
 - Controlled-load support hasn't been tested against a real controlled-load ICP. It's based on Ecotricity's site code and the electricity registry's codes. If your controlled-load prices look wrong, please open an issue.
 - Ecotricity's onboarding website guards its data with a browser check, which this integration reproduces in code. If Ecotricity changes that check, pricing updates stop until the integration is updated, and a repair notice tells you so. The saved pricing keeps working, so the current season's prices and windows carry on, and so does the next season if Ecotricity had already published it. A season published after that won't be picked up.
 

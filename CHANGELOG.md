@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- **From 1 January 2027, export prices and costs only include GST if you're GST registered.** Ecotricity has told customers it should only have been adding GST to export payments for GST-registered customers, and from 2027 it will only do that for customers who have given it their GST number. **Include GST in export prices** is replaced by **I am GST-registered**, which starts off for everyone, as Ecotricity takes customers not to be registered. **If you're GST registered, turn it on in the options before 1 January 2027**; a repair notice reminds you, and you can ignore it if you're not. Export prices, the export cost statistic and the bill card include GST until the end of 2026 whatever it's set to, and from New Zealand midnight on 1 January 2027 only if it's on. Setup asks it for ICPs with an export register.
+- **Import prices and daily charges always include GST**, as your bill charges it. The **Include GST in import prices** option has been removed, and the time-of-use chart is always the GST-inclusive one.
+
 ### Improvements
 
 - Usage is now imported shortly after the Ecotricity portal takes in your meter data, rather than at whatever time Home Assistant last started, which could be most of a day later. The portal does this at about the same time each day, though it may differ between customers, so the integration learns your portal's usual time from the last 30 days and checks a few minutes after it. If the data is late, it checks again every 30 minutes for a few hours, then every 3 hours. ([#6](https://github.com/rhyskoedijk/ha-ecotricity-nz/issues/6))

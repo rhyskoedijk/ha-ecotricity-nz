@@ -8,6 +8,7 @@ from homeassistant.const import Platform
 from homeassistant.const import __version__ as HA_VERSION  # noqa: N812 - Home Assistant convention
 from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import (
     async_create_clientsession,
     async_get_clientsession,
@@ -18,12 +19,14 @@ from homeassistant.util import dt as dt_util
 
 from .api import OnboardingClient, PortalClient
 from .card import async_register_card
+from .config_flow import EcotricityConfigFlow
 from .const import (
     CONF_ACCOUNT_NUMBER,
-    CONF_INCLUDE_GST_EXPORT,
+    CONF_GST_REGISTERED,
     CONF_PASSWORD,
-    DEFAULT_INCLUDE_GST,
+    DEFAULT_GST_REGISTERED,
     DOMAIN,
+    ISSUE_GST_REGISTRATION,
     LOCAL_TIME_ZONE,
     LOGGER,
     PORTAL_SERVER_TIME_ZONE,
@@ -43,6 +46,9 @@ if TYPE_CHECKING:
     from homeassistant.helpers.typing import ConfigType
 
 PLATFORMS: list[Platform] = [Platform.IMAGE, Platform.SENSOR]
+
+# Options from before version 3: whether to add GST to import prices and to export prices.
+_OLD_GST_OPTIONS = ("include_gst", "include_gst_export")
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -117,21 +123,43 @@ async def async_setup_entry(hass: HomeAssistant, entry: EcotricityConfigEntry) -
 async def async_migrate_entry(hass: HomeAssistant, entry: EcotricityConfigEntry) -> bool:
     """Bring an entry's options up to the current version.
 
-    Version 2 added the export GST option. Export prices left GST out before it, but it's on by
-    default, as Ecotricity's bills charge GST on export credits.
+    Version 2 added an option for GST on export prices. Version 3 replaces both GST options:
+    import prices always include GST, as bills charge it, and export depends on whether the
+    customer is GST registered. Nobody has said yet, so every entry starts as not registered,
+    as Ecotricity takes them to be, and a repair notice asks registered customers to say so. The
+    coordinator removes it for an ICP without export (`_price_day`).
     """
-    if entry.version == 1:
-        options = {CONF_INCLUDE_GST_EXPORT: DEFAULT_INCLUDE_GST, **entry.options}
-        hass.config_entries.async_update_entry(entry, options=options, version=2)
-        LOGGER.debug("Migrated config entry %s to version 2", entry.entry_id)
+    if entry.version < EcotricityConfigFlow.VERSION:
+        options = {
+            key: value for key, value in entry.options.items() if key not in _OLD_GST_OPTIONS
+        }
+        options[CONF_GST_REGISTERED] = DEFAULT_GST_REGISTERED
+        hass.config_entries.async_update_entry(
+            entry, options=options, version=EcotricityConfigFlow.VERSION
+        )
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"{ISSUE_GST_REGISTRATION}_{entry.entry_id}",
+            is_fixable=False,
+            is_persistent=True,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_GST_REGISTRATION,
+            translation_placeholders={"title": entry.title},
+        )
+        LOGGER.debug("Migrated config entry %s to version 3", entry.entry_id)
     return True
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: EcotricityConfigEntry) -> None:
-    """Delete the saved pricing, where the costs start and the import times with the entry."""
+    """Delete the saved pricing, where the costs start and the import times with the entry.
+
+    The GST registration notice goes too: it's persistent, so it would otherwise stay.
+    """
     await PricingStore(hass, entry.entry_id).async_remove()
     await CostStore(hass, entry.entry_id).async_remove()
     await ImportScheduleStore(hass, entry.entry_id).async_remove()
+    ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_GST_REGISTRATION}_{entry.entry_id}")
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: EcotricityConfigEntry) -> bool:

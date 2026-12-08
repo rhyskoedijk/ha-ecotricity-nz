@@ -38,6 +38,7 @@ export const LAYOUT: BillLayout = {
     },
   ],
   gst_rate: 0.15,
+  export_gst_until: null,
   totals: { cost: "s:total_electricity_cost", compensation: "s:total_electricity_compensation" },
 };
 

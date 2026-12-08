@@ -16,10 +16,11 @@ from pytest_homeassistant_custom_component.components.recorder.common import (
 
 from custom_components.ecotricity_nz.api import Rate, RateUnit
 from custom_components.ecotricity_nz.const import (
+    CONF_GST_REGISTERED,
     CONF_ICP,
-    CONF_INCLUDE_GST_IMPORT,
     CONF_PLAN_ID,
     DOMAIN,
+    EXPORT_GST_REGISTERED_ONLY_FROM,
     GST_FACTOR,
 )
 from custom_components.ecotricity_nz.coordinator import PricingCoordinator
@@ -236,7 +237,7 @@ async def test_bill_has_no_export_lines_without_an_export_register(
         title=f"Ecotricity {TEST_ICP}",
         unique_id=TEST_ICP,
         data={CONF_ICP: TEST_ICP},
-        options={CONF_INCLUDE_GST_IMPORT: True, CONF_PLAN_ID: plan_id(SOLAR_PLAN)},
+        options={CONF_PLAN_ID: plan_id(SOLAR_PLAN)},
     )
     await _setup(hass, entry)
 
@@ -339,21 +340,27 @@ async def test_bill_waits_for_pricing(
 
 @pytest.mark.usefixtures("mock_onboarding")
 @pytest.mark.freeze_time(WINTER_PEAK)
-async def test_bill_has_gst_whatever_the_entrys_option(
-    hass: HomeAssistant, hass_ws_client: WebSocketGenerator
+@pytest.mark.parametrize("gst_registered", [False, True])
+async def test_bill_says_when_export_stopped_carrying_gst_unless_gst_registered(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+    gst_registered: bool,
 ) -> None:
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title=f"Ecotricity {TEST_ICP}",
-        unique_id=TEST_ICP,
-        data={CONF_ICP: TEST_ICP},
-        options={CONF_INCLUDE_GST_IMPORT: False, CONF_PLAN_ID: plan_id(TIME_OF_USE_PLAN)},
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        config_entry, options={**config_entry.options, CONF_GST_REGISTERED: gst_registered}
     )
-    await _setup(hass, entry)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
 
-    # The option is for the sensors; the bill adds GST at the end like Ecotricity's does.
     result = (await _bill(hass_ws_client, hass))["result"]
-    assert result["gst_rate"] == pytest.approx(GST_FACTOR - 1)
+
+    if gst_registered:
+        assert result["export_gst_until"] is None
+    else:
+        cutoff = datetime.combine(EXPORT_GST_REGISTERED_ONLY_FROM, time.min, NZ)
+        assert datetime.fromisoformat(result["export_gst_until"]) == cutoff
 
 
 @pytest.mark.usefixtures("mock_onboarding", "mock_portal")

@@ -152,6 +152,30 @@ describe("ecotricity-bill-card", () => {
     expect(requests[0]?.fixed_period.end_time).toBe("2026-09-30T11:00:00.000Z");
   });
 
+  it("asks for export compensation apart from when export stopped carrying GST", async () => {
+    const collection = new FakeCollection();
+    collection.setPeriod(new Date("2026-12-30T11:00:00Z"), new Date("2027-01-02T10:59:59.999Z"));
+    const layout = { ...LAYOUT, export_gst_until: "2026-12-31T11:00:00+00:00" };
+    const { hass, requests } = fakeHass({ _energy_bill: collection }, layout);
+    await mount({ collection_key: "energy_bill" }, hass);
+
+    const untaxed = requests.filter(
+      (request) =>
+        request.statistic_id === LAYOUT.totals.compensation &&
+        request.fixed_period.start_time === "2026-12-31T11:00:00.000Z",
+    );
+    expect(untaxed).toHaveLength(1);
+    expect(untaxed[0]?.fixed_period.end_time).toBe("2027-01-02T11:00:00.000Z");
+  });
+
+  it("asks for nothing more while export always carries GST", async () => {
+    const { hass, requests } = fakeHass({ _energy_bill: new FakeCollection() });
+    await mount({ collection_key: "energy_bill" }, hass);
+
+    const compensation = requests.filter((request) => request.statistic_id === LAYOUT.totals.compensation);
+    expect(compensation).toHaveLength(1);
+  });
+
   it("asks for the ICP the card names, when more than one is set up", async () => {
     const { hass, commands } = fakeHass({ _energy_bill: new FakeCollection() });
     await mount({ collection_key: "energy_bill", icp: "0000654321ab1c2" }, hass);

@@ -4,7 +4,8 @@ Each half-hourly reading is priced with the half-hour's rates (see tariff.py), s
 bill is: a line for each of Ecotricity's and the network's rates and for each levy, with the kWh
 it was charged on, and each daily charge item spread evenly over the hours of its day. Only what
 can't be added up from those is stored besides: the total cost and the export compensation, which
-include GST, for the Energy dashboard. Anything else (a side's supplier or network cost, its GST,
+include GST (export only where Ecotricity pays it, see `export_carries_gst`), for the Energy
+dashboard. Anything else (a side's supplier or network cost, its GST,
 the net bill) is a sum of these, so it isn't stored again.
 
 Bills charge Ecotricity's import rates on usage plus line losses, so Ecotricity's import lines
@@ -25,7 +26,7 @@ from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING
 
 from .api.models import RateUnit
-from .const import GST_FACTOR
+from .const import EXPORT_GST_REGISTERED_ONLY_FROM, GST_FACTOR
 from .tariff import (
     ComponentKind,
     DailyCharge,
@@ -87,6 +88,15 @@ class DayCosts:
     export_slots: DaySlots | None
     """None when the plan has no export rates, or the day's export prices aren't known."""
     daily_charges: tuple[DailyCharge, ...]
+
+
+def export_carries_gst(day: date, *, gst_registered: bool) -> bool:
+    """Return whether Ecotricity adds GST to export payments on an NZ day.
+
+    It did for every customer until `EXPORT_GST_REGISTERED_ONLY_FROM`, and from then on only for
+    customers who are GST registered.
+    """
+    return gst_registered or day < EXPORT_GST_REGISTERED_ONLY_FROM
 
 
 def levy_key(part: PriceComponent) -> str:
@@ -188,13 +198,15 @@ def hourly_costs(  # noqa: PLR0913 - pricing a reading needs all of these
     import_loss_factor: float,
     export_loss_factor: float,
     settled_before: datetime,
+    gst_registered: bool,
 ) -> dict[str, dict[datetime, float]]:
     """Return each hour's cost of every part, in NZD, keyed by statistic key and UTC hour.
 
     Hours are left out when their day's prices aren't known, and, like `hourly_totals`, when a
     half-hour is missing, unless they start before `settled_before`. Daily charges go with
     import: each hour with priced import gets the day's charges divided by the hours in that NZ
-    day (23, 24 or 25). GST is added to each side's total, as bills charge it on the net total.
+    day (23, 24 or 25). GST is added to the import total, and to the export total on the days
+    Ecotricity adds it to export payments (`export_carries_gst`).
     """
     import_levies, import_lines, import_amounts, import_hours = _price_readings(
         imported, day_costs, tz, export=False, loss_factor=import_loss_factor
@@ -230,7 +242,9 @@ def hourly_costs(  # noqa: PLR0913 - pricing a reading needs all of these
 
     for hour in _counted(export_hours, settled_before):
         if keys.export_keys:
-            costs[TOTAL_ELECTRICITY_COMPENSATION][hour] = _nzd(-export_amounts[hour] * GST_FACTOR)
+            day = hour.astimezone(tz).date()
+            gst = GST_FACTOR if export_carries_gst(day, gst_registered=gst_registered) else 1.0
+            costs[TOTAL_ELECTRICITY_COMPENSATION][hour] = _nzd(-export_amounts[hour] * gst)
         _add_lines(costs, hour, keys.export_lines, export_lines[hour])
 
     return {key: dict(sorted(hours.items())) for key, hours in costs.items() if hours}

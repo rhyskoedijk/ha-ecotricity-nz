@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0 (2026-12-16)
+
 This change updates the GST handling in preparation for billing changes Ecotricity is introducing from 1 January 2027.
 
 ### Breaking changes

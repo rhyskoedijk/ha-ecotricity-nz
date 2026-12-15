@@ -152,6 +152,37 @@ describe("ecotricity-bill-card", () => {
     expect(requests[0]?.fixed_period.end_time).toBe("2026-09-30T11:00:00.000Z");
   });
 
+  it("asks for export compensation apart over each range it was costed without GST", async () => {
+    const collection = new FakeCollection();
+    collection.setPeriod(new Date("2026-12-30T11:00:00Z"), new Date("2027-01-04T10:59:59.999Z"));
+    const layout = {
+      ...LAYOUT,
+      untaxed_export: [
+        { start: "2026-12-31T11:00:00+00:00", end: "2027-01-02T03:00:00+00:00" },
+        { start: "2027-01-03T03:00:00+00:00", end: null },
+      ],
+    };
+    const { hass, requests } = fakeHass({ _energy_bill: collection }, layout);
+    const card = await mount({ collection_key: "energy_bill" }, hass);
+
+    const untaxed = requests
+      .filter((request) => request.statistic_id === LAYOUT.totals.compensation)
+      .map((request) => [request.fixed_period.start_time, request.fixed_period.end_time]);
+    expect(untaxed).toContainEqual(["2026-12-31T11:00:00.000Z", "2027-01-02T03:00:00.000Z"]);
+    expect(untaxed).toContainEqual(["2027-01-03T03:00:00.000Z", "2027-01-04T11:00:00.000Z"]);
+    // The fake recorder gives every request the same change, so the two ranges add to double it.
+    const compensation = CHANGES.get(LAYOUT.totals.compensation) ?? 0;
+    expect(card._data?.untaxedCompensation).toBeCloseTo(compensation * 2);
+  });
+
+  it("asks for nothing more while export always carries GST", async () => {
+    const { hass, requests } = fakeHass({ _energy_bill: new FakeCollection() });
+    await mount({ collection_key: "energy_bill" }, hass);
+
+    const compensation = requests.filter((request) => request.statistic_id === LAYOUT.totals.compensation);
+    expect(compensation).toHaveLength(1);
+  });
+
   it("asks for the ICP the card names, when more than one is set up", async () => {
     const { hass, commands } = fakeHass({ _energy_bill: new FakeCollection() });
     await mount({ collection_key: "energy_bill", icp: "0000654321ab1c2" }, hass);

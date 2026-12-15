@@ -3,7 +3,8 @@
  *
  * Nothing here touches the DOM or Home Assistant, so it can be tested on its own. Amounts are in
  * dollars, and keep their sign: a credit is negative. Like Ecotricity's bill, lines exclude GST,
- * and GST is added once at the end, on the total: export credits included.
+ * and GST is added once at the end, on the total: export credits included while export carries
+ * GST, which from 2027 it only does for GST-registered customers.
  */
 
 /** A section of the bill, in the order it lists them. */
@@ -41,6 +42,11 @@ export interface BillLayout {
   /** The GST rate charged on the total, such as 0.15. */
   gst_rate: number;
   /**
+   * The ranges whose export was costed without GST (ISO times, with a null `end` while one
+   * carries on): from 2027, the hours costed while the customer wasn't GST registered.
+   */
+  untaxed_export: { start: string; end: string | null }[];
+  /**
    * The Energy dashboard's totals, including GST, which cost every hour whatever plan costed
    * it: what's charged, and what's credited for export (positive for a credit).
    */
@@ -72,7 +78,10 @@ export interface Bill {
   sections: BillSection[];
   /** Every line added up, excluding GST. */
   charges: number;
-  /** GST on the total, export credits included, so a credit has negative GST. */
+  /**
+   * GST on the total, export credits included where export carried GST, so a credit can have
+   * negative GST.
+   */
   gst: number;
   /** What the bill comes to, including GST. */
   total: number;
@@ -154,10 +163,32 @@ export function statisticIds(layout: BillLayout): string[] {
   return [...ids];
 }
 
-/** Which parts of the bill to show. */
+/** How to work out the bill, and which parts of it to show. */
 interface BillOptions {
   /** Whether to list the plan's lines that charged nothing in the range, too. */
   showEmptyLines?: boolean;
+  /**
+   * The export compensation over the parts of the range where export carried no GST
+   * (`untaxedExportRanges`), or null or left out where there's none.
+   */
+  untaxedCompensation?: number | null;
+}
+
+/**
+ * Return the parts of a range where export carried no GST, in order, or none if it all did.
+ *
+ * The compensation statistic has no GST to take off there, so the bill asks for it apart.
+ */
+export function untaxedExportRanges(layout: BillLayout, start: Date, end: Date): { start: Date; end: Date }[] {
+  const ranges: { start: Date; end: Date }[] = [];
+  for (const range of layout.untaxed_export) {
+    const from = Math.max(start.getTime(), new Date(range.start).getTime());
+    const to = range.end === null ? end.getTime() : Math.min(end.getTime(), new Date(range.end).getTime());
+    if (from < to) {
+      ranges.push({ start: new Date(from), end: new Date(to) });
+    }
+  }
+  return ranges;
 }
 
 /**
@@ -201,7 +232,8 @@ export function buildBill(layout: BillLayout, changes: Changes, days: number, op
     }
   }
   const lined = sum(sections.map((section) => section.total));
-  const charges = billedCharges(layout, changes) ?? lined;
+  const billed = billedCharges(layout, changes, options.untaxedCompensation ?? 0);
+  const charges = billed?.charges ?? lined;
   // The lines are the current plan's, so what an earlier plan charged in the range has none.
   const earlier = charges - lined;
   if (Math.abs(earlier) >= HALF_CENT) {
@@ -221,21 +253,33 @@ export function buildBill(layout: BillLayout, changes: Changes, days: number, op
       sections.push({ kind: "other", lines: [line], total: earlier });
     }
   }
-  const gst = charges * layout.gst_rate;
-  return { sections, charges, gst, total: charges + gst };
+  const total = billed?.total ?? charges * (1 + layout.gst_rate);
+  return { sections, charges, gst: total - charges, total };
 }
 
 /** Less than this rounds to nothing on the bill. */
 const HALF_CENT = 0.005;
 
-/** Return what the range was charged excluding GST, from the totals, or null without them. */
-function billedCharges(layout: BillLayout, changes: Changes): number | null {
+/**
+ * Return what the range was charged excluding and including GST, from the totals, or null
+ * without them. `untaxed` is the compensation where export carried no GST, which has none to take
+ * off.
+ */
+function billedCharges(
+  layout: BillLayout,
+  changes: Changes,
+  untaxed: number,
+): { charges: number; total: number } | null {
   const cost = changes.get(layout.totals.cost);
   const compensation = changes.get(layout.totals.compensation);
   if ((cost ?? null) === null && (compensation ?? null) === null) {
     return null;
   }
-  return ((cost ?? 0) - (compensation ?? 0)) / (1 + layout.gst_rate);
+  const taxed = (compensation ?? 0) - untaxed;
+  return {
+    charges: ((cost ?? 0) - taxed) / (1 + layout.gst_rate) - untaxed,
+    total: (cost ?? 0) - (compensation ?? 0),
+  };
 }
 
 /** The integration's statistics and daily charges run on New Zealand days, wherever the browser is. */

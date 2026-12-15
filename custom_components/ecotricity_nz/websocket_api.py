@@ -9,7 +9,7 @@ saved pricing, and makes no requests.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta, tzinfo
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
@@ -25,7 +25,7 @@ from homeassistant.helpers.recorder import get_instance
 from homeassistant.util import dt as dt_util
 
 from .api.models import RateUnit
-from .const import CONF_ICP, DOMAIN, GST_FACTOR
+from .const import CONF_ICP, DOMAIN, EXPORT_GST_REGISTERED_ONLY_FROM, GST_FACTOR
 from .costs import (
     LINE_ENERGY_SUFFIX,
     TOTAL_ELECTRICITY_COMPENSATION,
@@ -35,6 +35,7 @@ from .costs import (
     levy_key,
 )
 from .statistics import cost_series, statistic_id
+from .store import CostStore, ExportGstStart
 from .tariff import (
     ComponentKind,
     DailyCharge,
@@ -196,15 +197,16 @@ def _line(rate: Rate, names: dict[str, str]) -> BillLine | None:
         probatio.Optional(CONF_ICP): str,
     }
 )
-@callback
-def ws_bill(hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]) -> None:
+@async_response
+async def ws_bill(hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, Any]) -> None:
     """Return the bill's lines and the statistics each is worked out from.
 
     With no config entry given, the only loaded one is used. Like a bill, lines exclude GST and
-    GST is added at the end, on the total with export credits taken off, whatever the entry's
-    options for its sensors: `gst_rate` is the rate charged. `totals` are the two Energy
-    dashboard statistics, which cost every hour whatever plan it was costed with, so the bill's
-    total includes plans that have no lines now.
+    GST is added at the end, whatever the entry's options for its sensors: `gst_rate` is the rate
+    charged. It's charged on the total with export credits taken off, except in the
+    `untaxed_export` ranges, where export was costed without GST (`export_carries_gst`). `totals`
+    are the two Energy dashboard statistics, which cost every hour whatever plan it was costed
+    with, so the bill's total includes plans that have no lines now.
     """
     entry = _entry_for(hass, connection, msg)
     if entry is None:
@@ -214,6 +216,7 @@ def ws_bill(hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, An
         connection.send_error(msg["id"], ERR_NOT_READY, "Pricing hasn't been fetched yet")
         return
     plan, icp = pricing
+    history = await CostStore(hass, entry.entry_id).async_load_export_gst()
 
     def stat(key: str) -> str:
         return statistic_id(icp.icp, cost_series(key))
@@ -244,6 +247,11 @@ def ws_bill(hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, An
                 {"section": section, "lines": lines} for section, lines in sections.items()
             ],
             "gst_rate": round(GST_FACTOR - 1, 4),
+            "untaxed_export": _untaxed_export(
+                history,
+                registered=entry.runtime_data.pricing.gst_registered,
+                tz=entry.runtime_data.local_tz,
+            ),
             "totals": {
                 "cost": stat(TOTAL_ELECTRICITY_COST),
                 "compensation": stat(TOTAL_ELECTRICITY_COMPENSATION),
@@ -303,6 +311,32 @@ def ws_icps(hass: HomeAssistant, connection: ActiveConnection, msg: dict[str, An
             ]
         },
     )
+
+
+def _untaxed_export(
+    history: tuple[ExportGstStart, ...], *, registered: bool, tz: tzinfo
+) -> list[dict[str, str | None]]:
+    """Return the ranges whose export was costed without GST, as ISO times.
+
+    Each saved setting costed the hours after its `after` up to the next one's; hours before
+    the first carried GST. Without any, export hasn't been costed yet, and will be costed with the
+    current setting. A range's `end` is None while it carries on.
+    """
+    cutoff = datetime.combine(EXPORT_GST_REGISTERED_ONLY_FROM, time.min, tz).astimezone(UTC)
+    settings = history or (ExportGstStart(registered=registered, after=None),)
+    ranges: list[dict[str, str | None]] = []
+    for setting, following in zip(settings, (*settings[1:], None), strict=True):
+        if setting.registered:
+            continue
+        start = cutoff if setting.after is None else max(cutoff, _next_hour(setting.after))
+        end = None if following is None or following.after is None else _next_hour(following.after)
+        if end is None or end > start:
+            ranges.append({"start": start.isoformat(), "end": end.isoformat() if end else None})
+    return ranges
+
+
+def _next_hour(hour: datetime) -> datetime:
+    return (hour + timedelta(hours=1)).astimezone(UTC)
 
 
 def _entry_for(

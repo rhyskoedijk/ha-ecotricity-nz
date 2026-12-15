@@ -31,7 +31,6 @@ from custom_components.ecotricity_nz.api.parsers import (
 )
 from custom_components.ecotricity_nz.api.timeframes import ChartReading, read_chart
 from custom_components.ecotricity_nz.const import (
-    CONF_INCLUDE_GST_IMPORT,
     CONF_PLAN_ID,
     PRICING_CHECK_INTERVAL,
     PRICING_FETCH_INTERVAL,
@@ -43,6 +42,7 @@ from custom_components.ecotricity_nz.store import (
     STORAGE_VERSION,
     CostStart,
     CostStore,
+    ExportGstStart,
     FetchBackoff,
     PricingSnapshot,
     PricingStore,
@@ -272,7 +272,7 @@ async def test_choosing_another_plan_fetches(
 
     # Its charts weren't downloaded with the last fetch, so they're fetched now.
     hass.config_entries.async_update_entry(
-        config_entry, options={CONF_INCLUDE_GST_IMPORT: True, CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
+        config_entry, options={CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
     )
     await _reload(hass, config_entry)
     assert mock_onboarding.async_get_icp.await_count == calls + 1
@@ -292,7 +292,7 @@ async def test_setup_retries_when_another_plans_pricing_cant_be_fetched(
     # The saved charts are the old plan's, so the new plan can't be priced from them.
     mock_onboarding.async_get_icp.side_effect = EcotricityConnectionError("down")
     hass.config_entries.async_update_entry(
-        config_entry, options={CONF_INCLUDE_GST_IMPORT: True, CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
+        config_entry, options={CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
     )
     await hass.config_entries.async_reload(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -375,7 +375,7 @@ async def test_setup_retries_for_another_plan_back_off_between_fetches(
     await _setup(hass, config_entry)
     mock_onboarding.async_get_icp.side_effect = EcotricityConnectionError("down")
     hass.config_entries.async_update_entry(
-        config_entry, options={CONF_INCLUDE_GST_IMPORT: True, CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
+        config_entry, options={CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
     )
     await hass.config_entries.async_reload(config_entry.entry_id)
     await hass.async_block_till_done()
@@ -479,7 +479,7 @@ async def test_another_plan_is_fetched_before_home_assistant_has_started(
 
     hass.set_state(CoreState.not_running)
     hass.config_entries.async_update_entry(
-        config_entry, options={CONF_INCLUDE_GST_IMPORT: True, CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
+        config_entry, options={CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
     )
     await _reload(hass, config_entry)
     assert mock_onboarding.async_get_icp.await_count == calls + 1
@@ -723,6 +723,32 @@ async def test_cost_starts_that_cant_be_read_are_left_out(
     # Without one, the side starts again from its latest costed hour.
     hass_storage["ecotricity_nz.entry.costs"]["data"]["import"]["after"] = "2026-06-15T12:00:00"
     assert await CostStore(hass, "entry").async_load() == {"export": starts["export"]}
+
+
+async def test_export_gst_settings_that_cant_be_read_are_forgotten(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = CostStore(hass, "entry")
+    after = datetime(2027, 2, 10, 3, 0, tzinfo=UTC)
+    history = (
+        ExportGstStart(registered=False, after=None),
+        ExportGstStart(registered=True, after=after),
+    )
+    await store.async_save_export_gst(history)
+    assert await store.async_load_export_gst() == history
+
+    # Without them, export is taken as costed with the current setting.
+    hass_storage["ecotricity_nz.entry.export_gst"]["data"][1]["registered"] = "yes"
+    assert await CostStore(hass, "entry").async_load_export_gst() == ()
+
+
+async def test_removing_the_cost_store_removes_the_export_gst_settings(hass: HomeAssistant) -> None:
+    store = CostStore(hass, "entry")
+    await store.async_save_export_gst((ExportGstStart(registered=True, after=None),))
+
+    await store.async_remove()
+
+    assert await CostStore(hass, "entry").async_load_export_gst() == ()
 
 
 async def test_fetch_failures_that_cant_be_read_are_ignored(

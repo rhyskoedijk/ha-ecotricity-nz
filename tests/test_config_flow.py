@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -18,9 +19,8 @@ from custom_components.ecotricity_nz.api import (
 )
 from custom_components.ecotricity_nz.const import (
     CONF_ACCOUNT_NUMBER,
+    CONF_GST_REGISTERED,
     CONF_ICP,
-    CONF_INCLUDE_GST_EXPORT,
-    CONF_INCLUDE_GST_IMPORT,
     CONF_PASSWORD,
     CONF_PLAN_ID,
     DOMAIN,
@@ -60,12 +60,43 @@ async def test_user_without_credentials_picks_plan(hass: HomeAssistant) -> None:
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {CONF_ICP: TEST_ICP}
+    # Customers are taken not to be GST registered unless they say so.
     assert result["options"] == {
-        CONF_INCLUDE_GST_IMPORT: True,
-        CONF_INCLUDE_GST_EXPORT: True,
+        CONF_GST_REGISTERED: False,
         CONF_PLAN_ID: plan_id(ANYTIME_PLAN),
     }
     assert result["result"].unique_id == TEST_ICP
+
+
+async def test_icp_with_export_can_say_its_gst_registered_during_setup(hass: HomeAssistant) -> None:
+    flow_id = await _start(hass)
+    result = await hass.config_entries.flow.async_configure(flow_id, {CONF_ICP: TEST_ICP})
+    assert list(result["data_schema"].schema) == [CONF_PLAN_ID, CONF_GST_REGISTERED]
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_PLAN_ID: plan_id(ANYTIME_PLAN), CONF_GST_REGISTERED: True}
+    )
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["options"][CONF_GST_REGISTERED] is True
+
+
+async def test_icp_without_export_isnt_asked_about_gst_registration(
+    hass: HomeAssistant, mock_onboarding: MagicMock
+) -> None:
+    icp = mock_onboarding.async_get_icp.return_value
+    mock_onboarding.async_get_icp.return_value = replace(
+        icp, channels=tuple(channel for channel in icp.channels if channel.register_code != "EG")
+    )
+    flow_id = await _start(hass)
+
+    result = await hass.config_entries.flow.async_configure(flow_id, {CONF_ICP: TEST_ICP})
+    assert CONF_GST_REGISTERED not in result["data_schema"].schema
+
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {CONF_PLAN_ID: plan_id(ANYTIME_PLAN)}
+    )
+    assert result["options"][CONF_GST_REGISTERED] is False
 
 
 async def test_plans_are_listed_by_their_internal_names_when_their_names_cant_be_fetched(

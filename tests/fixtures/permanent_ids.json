@@ -1,5 +1,5 @@
 {
-  "config_entry_version": 2,
+  "config_entry_version": 3,
   "storage_version": 3,
   "entity_keys": [
     "current_controlled_price",

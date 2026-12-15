@@ -23,6 +23,7 @@ import {
   formatRate,
   billingPeriodStart,
   statisticIds,
+  untaxedExportRanges,
   wholeHours,
   type Changes,
   type BillLayout,
@@ -111,7 +112,7 @@ export class EcotricityBillCard extends LitElement {
   declare _config?: BillCardConfig;
   declare _layout?: BillLayout;
   /** Each statistic's change over the range, and the days of daily charges in it. */
-  declare _data?: { changes: Changes; days: number };
+  declare _data?: { changes: Changes; days: number; untaxedCompensation: number | null };
   declare _range?: { start: Date; end: Date };
   declare _error?: string;
 
@@ -180,6 +181,7 @@ export class EcotricityBillCard extends LitElement {
       this._bill =
         this._data && this._layout
           ? buildBill(this._layout, this._data.changes, this._data.days, {
+              untaxedCompensation: this._data.untaxedCompensation,
               showEmptyLines: this._config?.show_empty_lines,
             })
           : undefined;
@@ -338,16 +340,22 @@ export class EcotricityBillCard extends LitElement {
         ...this._target(),
         ...period,
       });
-      const values = await Promise.all(
-        ids.map((statistic_id) =>
-          hass.callWS<{ change?: number | null }>({
-            type: "recorder/statistic_during_period",
-            statistic_id,
-            fixed_period: period,
-            types: ["change"],
-          }),
+      const change = (statistic_id: string, start: Date, end: Date) =>
+        hass.callWS<{ change?: number | null }>({
+          type: "recorder/statistic_during_period",
+          statistic_id,
+          fixed_period: { start_time: start.toISOString(), end_time: end.toISOString() },
+          types: ["change"],
+        });
+      // Where export carried no GST, its compensation has none to take off, so it's asked apart.
+      const untaxedChanges = Promise.all(
+        untaxedExportRanges(layout, hours.start, hours.end).map((range) =>
+          change(layout.totals.compensation, range.start, range.end),
         ),
       );
+      const values = await Promise.all(ids.map((statistic_id) => change(statistic_id, hours.start, hours.end)));
+      const untaxed = (await untaxedChanges).flatMap((value) => (typeof value.change === "number" ? [value.change] : []));
+      const untaxedCompensation = untaxed.length ? untaxed.reduce((total, value) => total + value, 0) : null;
       if (fetch !== this._fetches) {
         return;
       }
@@ -358,7 +366,7 @@ export class EcotricityBillCard extends LitElement {
       if (fetch !== this._fetches) {
         return;
       }
-      this._data = { changes, days };
+      this._data = { changes, days, untaxedCompensation };
       this._error = undefined;
     } catch (err) {
       if (fetch === this._fetches) {

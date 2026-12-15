@@ -8,8 +8,9 @@ Personal details no entity uses, such as the ICP's address, aren't parsed, so th
 the file. The ICP number and meter serial numbers are kept, because sensors show them.
 
 The cost statistics' own store (`CostStore`) keeps where each side's costs start for the plan
-that's costing them now, and `ImportScheduleStore` keeps when the portal has imported meter data,
-to learn when to check for usage.
+that's costing them now, and which GST registration setting export was costed with when.
+`ImportScheduleStore` keeps when the portal has imported meter data, to learn when to check for
+usage.
 """
 
 from __future__ import annotations
@@ -171,13 +172,34 @@ class CostStart:
     were costed by another plan's statistics."""
 
 
+@dataclass(frozen=True, slots=True)
+class ExportGstStart:
+    """The GST registration setting export compensation was costed with, from an hour on.
+
+    The compensation statistic keeps the GST each hour was costed with (`export_carries_gst`),
+    so the bill card needs to know which hours each setting costed.
+    """
+
+    registered: bool
+    after: datetime | None
+    """The compensation's latest costed hour when the setting started costing it, or None if it
+    had none. Hours up to it were costed with the setting before."""
+
+
 class CostStore:
-    """Load and save where a config entry's cost statistics start, by side."""
+    """Load and save where a config entry's cost statistics start, and how export was costed.
+
+    Where they start is kept by side, and how export was costed is each GST registration setting
+    it was costed with, from the hour it started (`ExportGstStart`).
+    """
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         """Initialise the store."""
         self._store: Store[dict[str, Any]] = Store(
             hass, COST_STORAGE_VERSION, f"{DOMAIN}.{entry_id}.costs"
+        )
+        self._export_gst: Store[list[dict[str, Any]]] = Store(
+            hass, COST_STORAGE_VERSION, f"{DOMAIN}.{entry_id}.export_gst"
         )
 
     async def async_load(self) -> dict[str, CostStart]:
@@ -207,9 +229,43 @@ class CostStore:
             }
         )
 
+    async def async_load_export_gst(self) -> tuple[ExportGstStart, ...]:
+        """Return each GST registration setting export was costed with, oldest first.
+
+        None can be read from a file that can't be read, as if export had never been costed.
+        """
+        raw = await self._export_gst.async_load() or []
+        try:
+            return tuple(
+                ExportGstStart(
+                    registered=_strict_bool(value["registered"]),
+                    after=_aware(value["after"], "after") if value["after"] else None,
+                )
+                for value in raw
+            )
+        except (KeyError, TypeError, ValueError) as err:
+            LOGGER.warning(
+                "Ignoring the GST registration export was costed with, which can't be read: %s",
+                err,
+            )
+            return ()
+
+    async def async_save_export_gst(self, history: tuple[ExportGstStart, ...]) -> None:
+        """Save each GST registration setting export was costed with, oldest first."""
+        await self._export_gst.async_save(
+            [
+                {
+                    "registered": start.registered,
+                    "after": start.after.isoformat() if start.after else None,
+                }
+                for start in history
+            ]
+        )
+
     async def async_remove(self) -> None:
-        """Delete the saved starts."""
+        """Delete the saved starts and GST registration settings."""
         await self._store.async_remove()
+        await self._export_gst.async_remove()
 
 
 SCHEDULE_STORAGE_VERSION = 1
@@ -296,6 +352,12 @@ def _aware(value: str, name: str) -> datetime:
     if instant.tzinfo is None:
         raise ValueError(f"{name} has no time zone")
     return instant
+
+
+def _strict_bool(value: object) -> bool:
+    if not isinstance(value, bool):
+        raise TypeError(f"{value!r} isn't true or false")
+    return value
 
 
 def _date_str(value: date | None) -> str | None:

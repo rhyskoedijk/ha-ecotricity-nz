@@ -32,6 +32,7 @@ from custom_components.ecotricity_nz.api import (
 )
 from custom_components.ecotricity_nz.api.parsers import parse_values
 from custom_components.ecotricity_nz.const import (
+    CONF_GST_REGISTERED,
     CONF_PLAN_ID,
     DOMAIN,
     GST_FACTOR,
@@ -55,7 +56,7 @@ from custom_components.ecotricity_nz.statistics import (
     cost_series,
     statistic_id,
 )
-from custom_components.ecotricity_nz.store import CostStart
+from custom_components.ecotricity_nz.store import CostStart, CostStore, ExportGstStart
 from custom_components.ecotricity_nz.tariff import (
     ComponentKind,
     DaySlots,
@@ -795,6 +796,71 @@ async def test_choosing_an_earlier_plan_again_doesnt_cost_hours_another_plan_cos
         charged[key] = await _change(hass, key, starts[0], starts[1])
         assert await _change(hass, key, starts[2], end) == pytest.approx(charged[key]), key
     assert any(charged.values())
+
+
+@pytest.mark.usefixtures("mock_onboarding")
+async def test_export_gst_setting_is_saved_from_the_first_hour_it_costs(
+    hass: HomeAssistant,
+    portal_config_entry: MockConfigEntry,
+    mock_portal: MagicMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    # The customer turns on GST registration after a day's export was costed without it. The
+    # bill card needs to know that day's hours keep no GST, so the setting each hour was costed
+    # with is saved, from the hour after the compensation's latest costed hour.
+    first = date(2026, 6, 15)
+    second = first + timedelta(days=1)
+    freezer.move_to(datetime(2026, 6, 18, 20, 0, tzinfo=UTC))
+    _serve(mock_portal, first, export=True)
+    await _setup(hass, portal_config_entry)
+    assert await _export_gst(hass, portal_config_entry) == (
+        ExportGstStart(registered=False, after=None),
+    )
+    costed = await statistics_module.async_last_point(
+        hass, statistic_id(TEST_ICP, cost_series(TOTAL_ELECTRICITY_COMPENSATION))
+    )
+    assert costed is not None
+
+    hass.config_entries.async_update_entry(
+        portal_config_entry, options={**portal_config_entry.options, CONF_GST_REGISTERED: True}
+    )
+    assert await hass.config_entries.async_reload(portal_config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    _serve(mock_portal, first, second, export=True)
+    await _sync(hass, portal_config_entry)
+
+    assert await _export_gst(hass, portal_config_entry) == (
+        ExportGstStart(registered=False, after=None),
+        ExportGstStart(registered=True, after=costed.start),
+    )
+
+
+@pytest.mark.usefixtures("mock_onboarding", "mock_portal")
+async def test_export_gst_setting_that_costed_no_hours_is_replaced(
+    hass: HomeAssistant, portal_config_entry: MockConfigEntry, freezer: FrozenDateTimeFactory
+) -> None:
+    # Turned on and off again before any more export was costed: only the setting that costs
+    # the next hours is kept.
+    freezer.move_to(WINTER_PEAK)
+    await _setup(hass, portal_config_entry)
+    consumption = portal_config_entry.runtime_data.consumption
+    assert await _export_gst(hass, portal_config_entry) == (
+        ExportGstStart(registered=False, after=None),
+    )
+
+    hass.config_entries.async_update_entry(
+        portal_config_entry, options={**portal_config_entry.options, CONF_GST_REGISTERED: True}
+    )
+    await consumption._async_note_export_gst(None)
+
+    assert await _export_gst(hass, portal_config_entry) == (
+        ExportGstStart(registered=True, after=None),
+    )
+
+
+async def _export_gst(hass: HomeAssistant, entry: MockConfigEntry) -> tuple[ExportGstStart, ...]:
+    """Return the saved GST registration settings, read as the bill command reads them."""
+    return await CostStore(hass, entry.entry_id).async_load_export_gst()
 
 
 @pytest.mark.usefixtures("mock_onboarding")

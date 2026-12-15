@@ -35,6 +35,7 @@ from .api import (
 from .api.timeframes import ChartReadError, ChartReading, read_chart
 from .const import (
     BACKFILL_PAUSE_SECONDS,
+    CONF_GST_REGISTERED,
     CONF_ICP,
     CONF_PLAN_ID,
     CONSUMPTION_CHECK_DELAY,
@@ -47,9 +48,11 @@ from .const import (
     CONSUMPTION_SCHEDULE_WINDOW,
     CONSUMPTION_SETTLE_PERIOD,
     CONSUMPTION_UPDATE_INTERVAL,
+    DEFAULT_GST_REGISTERED,
     DOMAIN,
     FAILURE_ISSUE_THRESHOLD,
     ISSUE_ATTESTATION,
+    ISSUE_GST_REGISTRATION,
     ISSUE_NETWORK_CATEGORY,
     ISSUE_NETWORK_CATEGORY_UNPRICED,
     ISSUE_PLAN_NOT_FOUND,
@@ -63,7 +66,13 @@ from .const import (
     PRICING_RETRY_MAX_INTERVAL,
     RETRY_AFTER_FAILURE,
 )
-from .costs import CostKeys, DayCosts, cost_keys, hourly_costs
+from .costs import (
+    TOTAL_ELECTRICITY_COMPENSATION,
+    CostKeys,
+    DayCosts,
+    cost_keys,
+    hourly_costs,
+)
 from .schedule import ImportSchedule, check_interval, next_check, usual_time
 from .statistics import (
     CARBON,
@@ -81,6 +90,7 @@ from .statistics import (
 from .store import (
     CostStart,
     CostStore,
+    ExportGstStart,
     FetchBackoff,
     ImportScheduleStore,
     PricingSnapshot,
@@ -707,6 +717,10 @@ class PricingCoordinator(DataUpdateCoordinator[PricingData]):
     def _price_day(self, snapshot: PricingSnapshot, day: date) -> PricingData:
         """Work out a day's prices and windows from saved pricing. Makes no requests."""
         plan = self._select_plan(snapshot.plans)
+        if not snapshot.icp.has_export:
+            # The migration asks every entry whether it's GST registered, before it can know
+            # which ICPs export; it only changes what export is paid.
+            self._clear_issue(ISSUE_GST_REGISTRATION)
         if self._priced is not None:
             priced_snapshot, priced_day, data = self._priced
             if priced_snapshot is snapshot and priced_day == day and data.plan is plan:
@@ -776,6 +790,11 @@ class PricingCoordinator(DataUpdateCoordinator[PricingData]):
             )
             self._clear_issue(ISSUE_NETWORK_CATEGORY)
             self._raise_issue(ISSUE_NETWORK_CATEGORY_UNPRICED, placeholders)
+
+    @property
+    def gst_registered(self) -> bool:
+        """Return whether the customer is GST registered, so export always carries GST."""
+        return bool(self.config_entry.options.get(CONF_GST_REGISTERED, DEFAULT_GST_REGISTERED))
 
     def _raise_issue(self, issue_id: str, placeholders: dict[str, str] | None = None) -> None:
         ir.async_create_issue(
@@ -1242,7 +1261,28 @@ class ConsumptionCoordinator(DataUpdateCoordinator[ConsumptionSummary]):
         }
         if cost_starts != saved:
             await self._cost_store.async_save(cost_starts)
+        if EXPORT in last:
+            await self._async_note_export_gst(last[EXPORT].get(TOTAL_ELECTRICITY_COMPENSATION))
         return points
+
+    async def _async_note_export_gst(self, compensation: StatisticPoint | None) -> None:
+        """Save the GST registration setting export is about to be costed with, if it changed.
+
+        The compensation statistic keeps the GST each hour was costed with, so the bill card
+        learns from these which hours were costed without it (`ws_bill`). A setting that costed
+        no hours is replaced. Hours before the first saved setting carried GST, as export
+        always did before the setting existed.
+        """
+        history = await self._cost_store.async_load_export_gst()
+        registered = self._pricing.gst_registered
+        after = compensation.start if compensation is not None else None
+        updated = history
+        if updated and updated[-1].after == after:
+            updated = updated[:-1]
+        if not updated or updated[-1].registered != registered:
+            updated = (*updated, ExportGstStart(registered=registered, after=after))
+        if updated != history:
+            await self._cost_store.async_save_export_gst(updated)
 
     async def _async_import_costs(
         self,
@@ -1272,6 +1312,7 @@ class ConsumptionCoordinator(DataUpdateCoordinator[ConsumptionSummary]):
                 import_loss_factor=self._pricing.import_loss_factor,
                 export_loss_factor=self._pricing.export_loss_factor,
                 settled_before=settled_before,
+                gst_registered=self._pricing.gst_registered,
             )
         )
         for key, hours in costs.items():

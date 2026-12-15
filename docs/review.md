@@ -333,7 +333,7 @@ Trigger: `frontend/src/**`, `websocket_api.py`, `card.py`.
 - **CARD-01** Ranges start at NZ midnight (`billingPeriodStart`) and are widened to whole hours (`wholeHours`) before asking the recorder.
 - **CARD-02** Daily rates divide by `bill_days`' charged days, not the range's length.
 - **CARD-03** Line labels come from `lineLabel` and the websocket's kind, part and period, never the plan's descriptions.
-- **CARD-04** The total adds GST on import, and on export only before `export_gst_until`; credits show negative.
+- **CARD-04** The total adds GST on import, and on export only outside the `untaxed_export` ranges, which follow the setting each hour was costed with (`ExportGstStart`), not the option now; credits show negative.
 - **CARD-05** No element is defined at the bundle entry's top level, and the card follows an `energy-date-selection` card's `collection_key`.
 - **CARD-06** The websocket commands make no requests and return statistic IDs that exist for the saved plan.
 

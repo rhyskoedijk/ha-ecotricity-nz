@@ -66,7 +66,13 @@ from .const import (
     PRICING_RETRY_MAX_INTERVAL,
     RETRY_AFTER_FAILURE,
 )
-from .costs import CostKeys, DayCosts, cost_keys, hourly_costs
+from .costs import (
+    TOTAL_ELECTRICITY_COMPENSATION,
+    CostKeys,
+    DayCosts,
+    cost_keys,
+    hourly_costs,
+)
 from .schedule import ImportSchedule, check_interval, next_check, usual_time
 from .statistics import (
     CARBON,
@@ -84,6 +90,7 @@ from .statistics import (
 from .store import (
     CostStart,
     CostStore,
+    ExportGstStart,
     FetchBackoff,
     ImportScheduleStore,
     PricingSnapshot,
@@ -1254,7 +1261,28 @@ class ConsumptionCoordinator(DataUpdateCoordinator[ConsumptionSummary]):
         }
         if cost_starts != saved:
             await self._cost_store.async_save(cost_starts)
+        if EXPORT in last:
+            await self._async_note_export_gst(last[EXPORT].get(TOTAL_ELECTRICITY_COMPENSATION))
         return points
+
+    async def _async_note_export_gst(self, compensation: StatisticPoint | None) -> None:
+        """Save the GST registration setting export is about to be costed with, if it changed.
+
+        The compensation statistic keeps the GST each hour was costed with, so the bill card
+        learns from these which hours were costed without it (`ws_bill`). A setting that costed
+        no hours is replaced. Hours before the first saved setting carried GST, as export
+        always did before the setting existed.
+        """
+        history = await self._cost_store.async_load_export_gst()
+        registered = self._pricing.gst_registered
+        after = compensation.start if compensation is not None else None
+        updated = history
+        if updated and updated[-1].after == after:
+            updated = updated[:-1]
+        if not updated or updated[-1].registered != registered:
+            updated = (*updated, ExportGstStart(registered=registered, after=after))
+        if updated != history:
+            await self._cost_store.async_save_export_gst(updated)
 
     async def _async_import_costs(
         self,

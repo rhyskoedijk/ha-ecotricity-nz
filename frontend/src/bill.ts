@@ -42,10 +42,10 @@ export interface BillLayout {
   /** The GST rate charged on the total, such as 0.15. */
   gst_rate: number;
   /**
-   * When export stopped carrying GST (an ISO time), or null if it always does: from then on, a
-   * customer who isn't GST registered is paid export without it.
+   * The ranges whose export was costed without GST (ISO times, with a null `end` while one
+   * carries on): from 2027, the hours costed while the customer wasn't GST registered.
    */
-  export_gst_until: string | null;
+  untaxed_export: { start: string; end: string | null }[];
   /**
    * The Energy dashboard's totals, including GST, which cost every hour whatever plan costed
    * it: what's charged, and what's credited for export (positive for a credit).
@@ -168,26 +168,27 @@ interface BillOptions {
   /** Whether to list the plan's lines that charged nothing in the range, too. */
   showEmptyLines?: boolean;
   /**
-   * The export compensation over the part of the range where export carried no GST
-   * (`untaxedExportRange`), or null or left out where there's none.
+   * The export compensation over the parts of the range where export carried no GST
+   * (`untaxedExportRanges`), or null or left out where there's none.
    */
   untaxedCompensation?: number | null;
 }
 
 /**
- * Return the part of a range where export carried no GST, or null if it all did.
+ * Return the parts of a range where export carried no GST, in order, or none if it all did.
  *
- * Its compensation statistic has no GST to take off there, so the bill asks for it apart.
+ * The compensation statistic has no GST to take off there, so the bill asks for it apart.
  */
-export function untaxedExportRange(layout: BillLayout, start: Date, end: Date): { start: Date; end: Date } | null {
-  if (layout.export_gst_until === null) {
-    return null;
+export function untaxedExportRanges(layout: BillLayout, start: Date, end: Date): { start: Date; end: Date }[] {
+  const ranges: { start: Date; end: Date }[] = [];
+  for (const range of layout.untaxed_export) {
+    const from = Math.max(start.getTime(), new Date(range.start).getTime());
+    const to = range.end === null ? end.getTime() : Math.min(end.getTime(), new Date(range.end).getTime());
+    if (from < to) {
+      ranges.push({ start: new Date(from), end: new Date(to) });
+    }
   }
-  const until = new Date(layout.export_gst_until);
-  if (until.getTime() >= end.getTime()) {
-    return null;
-  }
-  return { start: new Date(Math.max(start.getTime(), until.getTime())), end };
+  return ranges;
 }
 
 /**

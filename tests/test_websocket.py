@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
@@ -32,6 +32,7 @@ from custom_components.ecotricity_nz.costs import (
     levy_key,
 )
 from custom_components.ecotricity_nz.statistics import cost_series, statistic_id
+from custom_components.ecotricity_nz.store import CostStore, ExportGstStart
 from custom_components.ecotricity_nz.tariff import (
     ComponentKind,
     DailyCharge,
@@ -43,7 +44,7 @@ from custom_components.ecotricity_nz.tariff import (
     line_key,
     rate_component,
 )
-from custom_components.ecotricity_nz.websocket_api import BillSection, bill_lines
+from custom_components.ecotricity_nz.websocket_api import BillSection, _untaxed_export, bill_lines
 from tests.conftest import (
     NZ,
     SOLAR_PLAN,
@@ -341,12 +342,13 @@ async def test_bill_waits_for_pricing(
 @pytest.mark.usefixtures("mock_onboarding")
 @pytest.mark.freeze_time(WINTER_PEAK)
 @pytest.mark.parametrize("gst_registered", [False, True])
-async def test_bill_says_when_export_stopped_carrying_gst_unless_gst_registered(
+async def test_bill_says_export_is_untaxed_from_the_cutoff_unless_gst_registered(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     hass_ws_client: WebSocketGenerator,
     gst_registered: bool,
 ) -> None:
+    # No export has been costed yet, so it will be costed with the setting as it is.
     config_entry.add_to_hass(hass)
     hass.config_entries.async_update_entry(
         config_entry, options={**config_entry.options, CONF_GST_REGISTERED: gst_registered}
@@ -357,10 +359,66 @@ async def test_bill_says_when_export_stopped_carrying_gst_unless_gst_registered(
     result = (await _bill(hass_ws_client, hass))["result"]
 
     if gst_registered:
-        assert result["export_gst_until"] is None
+        assert result["untaxed_export"] == []
     else:
         cutoff = datetime.combine(EXPORT_GST_REGISTERED_ONLY_FROM, time.min, NZ)
-        assert datetime.fromisoformat(result["export_gst_until"]) == cutoff
+        [untaxed] = result["untaxed_export"]
+        assert datetime.fromisoformat(untaxed["start"]) == cutoff
+        assert untaxed["end"] is None
+
+
+@pytest.mark.usefixtures("mock_onboarding")
+@pytest.mark.freeze_time(WINTER_PEAK)
+async def test_bill_keeps_export_untaxed_where_it_was_costed_before_gst_registration_was_turned_on(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    hass_ws_client: WebSocketGenerator,
+) -> None:
+    # Export was costed without GST from the cutoff until the customer said they're GST
+    # registered, a month later. Those hours keep no GST, so the bill still treats them so.
+    cutoff = datetime.combine(EXPORT_GST_REGISTERED_ONLY_FROM, time.min, NZ)
+    last_untaxed = (cutoff + timedelta(days=31)).astimezone(UTC)
+    await CostStore(hass, config_entry.entry_id).async_save_export_gst(
+        (
+            ExportGstStart(registered=False, after=None),
+            ExportGstStart(registered=True, after=last_untaxed),
+        )
+    )
+    config_entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        config_entry, options={**config_entry.options, CONF_GST_REGISTERED: True}
+    )
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    [untaxed] = (await _bill(hass_ws_client, hass))["result"]["untaxed_export"]
+
+    assert datetime.fromisoformat(untaxed["start"]) == cutoff
+    assert datetime.fromisoformat(untaxed["end"]) == last_untaxed + timedelta(hours=1)
+
+
+def test_export_costed_with_gst_before_the_first_saved_setting_isnt_untaxed() -> None:
+    # Hours costed before any setting was saved carried GST, as export always did then, even
+    # past the cutoff; only the hours after them follow the saved setting.
+    cutoff = datetime.combine(EXPORT_GST_REGISTERED_ONLY_FROM, time.min, NZ).astimezone(UTC)
+    costed = cutoff + timedelta(days=10)
+    history = (ExportGstStart(registered=False, after=costed),)
+
+    untaxed = _untaxed_export(history, registered=False, tz=NZ)
+
+    assert untaxed == [{"start": (costed + timedelta(hours=1)).isoformat(), "end": None}]
+
+
+def test_export_costed_without_gst_only_before_the_cutoff_isnt_untaxed() -> None:
+    # Before the cutoff, export carried GST whatever the setting.
+    cutoff = datetime.combine(EXPORT_GST_REGISTERED_ONLY_FROM, time.min, NZ).astimezone(UTC)
+    registered = cutoff - timedelta(days=5)
+    history = (
+        ExportGstStart(registered=False, after=None),
+        ExportGstStart(registered=True, after=registered),
+    )
+
+    assert _untaxed_export(history, registered=True, tz=NZ) == []
 
 
 @pytest.mark.usefixtures("mock_onboarding", "mock_portal")

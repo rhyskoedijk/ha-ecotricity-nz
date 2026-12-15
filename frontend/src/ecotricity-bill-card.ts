@@ -23,7 +23,7 @@ import {
   formatRate,
   billingPeriodStart,
   statisticIds,
-  untaxedExportRange,
+  untaxedExportRanges,
   wholeHours,
   type Changes,
   type BillLayout,
@@ -348,12 +348,14 @@ export class EcotricityBillCard extends LitElement {
           types: ["change"],
         });
       // Where export carried no GST, its compensation has none to take off, so it's asked apart.
-      const untaxed = untaxedExportRange(layout, hours.start, hours.end);
-      const untaxedChange = untaxed
-        ? change(layout.totals.compensation, untaxed.start, untaxed.end)
-        : Promise.resolve(null);
+      const untaxedChanges = Promise.all(
+        untaxedExportRanges(layout, hours.start, hours.end).map((range) =>
+          change(layout.totals.compensation, range.start, range.end),
+        ),
+      );
       const values = await Promise.all(ids.map((statistic_id) => change(statistic_id, hours.start, hours.end)));
-      const untaxedCompensation = (await untaxedChange)?.change ?? null;
+      const untaxed = (await untaxedChanges).flatMap((value) => (typeof value.change === "number" ? [value.change] : []));
+      const untaxedCompensation = untaxed.length ? untaxed.reduce((total, value) => total + value, 0) : null;
       if (fetch !== this._fetches) {
         return;
       }

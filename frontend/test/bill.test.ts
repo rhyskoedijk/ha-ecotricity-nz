@@ -8,7 +8,7 @@ import {
   formatRate,
   lineLabel,
   statisticIds,
-  untaxedExportRange,
+  untaxedExportRanges,
   wholeHours,
 } from "../src/bill";
 import { CHANGES, LAYOUT, LOSS_FACTOR, withTotals } from "./fixtures";
@@ -293,21 +293,43 @@ describe("billingPeriodStart", () => {
   });
 });
 
-describe("untaxedExportRange", () => {
+describe("untaxedExportRanges", () => {
   const start = new Date("2026-12-14T11:00:00Z");
-  const end = new Date("2027-01-14T11:00:00Z");
+  const end = new Date("2027-03-14T11:00:00Z");
   const cutoff = "2026-12-31T11:00:00+00:00";
+  const registered = "2027-02-10T03:00:00+00:00";
 
-  it("is nothing while export always carries GST", () => {
-    expect(untaxedExportRange(LAYOUT, start, end)).toBeNull();
+  it("is nothing while export always carried GST", () => {
+    expect(untaxedExportRanges(LAYOUT, start, end)).toEqual([]);
   });
 
   it("is the part of the range from when export stopped carrying GST", () => {
-    const layout = { ...LAYOUT, export_gst_until: cutoff };
-    expect(untaxedExportRange(layout, start, end)).toEqual({ start: new Date(cutoff), end });
+    const layout = { ...LAYOUT, untaxed_export: [{ start: cutoff, end: null }] };
+    expect(untaxedExportRanges(layout, start, end)).toEqual([{ start: new Date(cutoff), end }]);
     const later = new Date("2027-01-02T11:00:00Z");
-    expect(untaxedExportRange(layout, later, end)).toEqual({ start: later, end });
-    expect(untaxedExportRange(layout, start, new Date(cutoff))).toBeNull();
+    expect(untaxedExportRanges(layout, later, end)).toEqual([{ start: later, end }]);
+    expect(untaxedExportRanges(layout, start, new Date(cutoff))).toEqual([]);
+  });
+
+  it("ends where export was costed with GST again after the customer said they're GST registered", () => {
+    const layout = { ...LAYOUT, untaxed_export: [{ start: cutoff, end: registered }] };
+    expect(untaxedExportRanges(layout, start, end)).toEqual([{ start: new Date(cutoff), end: new Date(registered) }]);
+    expect(untaxedExportRanges(layout, new Date(registered), end)).toEqual([]);
+  });
+
+  it("is each untaxed part of the range when the setting changed more than once", () => {
+    const again = "2027-03-01T11:00:00+00:00";
+    const layout = {
+      ...LAYOUT,
+      untaxed_export: [
+        { start: cutoff, end: registered },
+        { start: again, end: null },
+      ],
+    };
+    expect(untaxedExportRanges(layout, start, end)).toEqual([
+      { start: new Date(cutoff), end: new Date(registered) },
+      { start: new Date(again), end },
+    ]);
   });
 });
 

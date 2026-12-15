@@ -42,6 +42,7 @@ from custom_components.ecotricity_nz.store import (
     STORAGE_VERSION,
     CostStart,
     CostStore,
+    ExportGstStart,
     FetchBackoff,
     PricingSnapshot,
     PricingStore,
@@ -722,6 +723,32 @@ async def test_cost_starts_that_cant_be_read_are_left_out(
     # Without one, the side starts again from its latest costed hour.
     hass_storage["ecotricity_nz.entry.costs"]["data"]["import"]["after"] = "2026-06-15T12:00:00"
     assert await CostStore(hass, "entry").async_load() == {"export": starts["export"]}
+
+
+async def test_export_gst_settings_that_cant_be_read_are_forgotten(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    store = CostStore(hass, "entry")
+    after = datetime(2027, 2, 10, 3, 0, tzinfo=UTC)
+    history = (
+        ExportGstStart(registered=False, after=None),
+        ExportGstStart(registered=True, after=after),
+    )
+    await store.async_save_export_gst(history)
+    assert await store.async_load_export_gst() == history
+
+    # Without them, export is taken as costed with the current setting.
+    hass_storage["ecotricity_nz.entry.export_gst"]["data"][1]["registered"] = "yes"
+    assert await CostStore(hass, "entry").async_load_export_gst() == ()
+
+
+async def test_removing_the_cost_store_removes_the_export_gst_settings(hass: HomeAssistant) -> None:
+    store = CostStore(hass, "entry")
+    await store.async_save_export_gst((ExportGstStart(registered=True, after=None),))
+
+    await store.async_remove()
+
+    assert await CostStore(hass, "entry").async_load_export_gst() == ()
 
 
 async def test_fetch_failures_that_cant_be_read_are_ignored(

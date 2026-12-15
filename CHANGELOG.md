@@ -2,19 +2,21 @@
 
 ## Unreleased
 
+This change updates the GST handling in preparation for billing changes Ecotricity is introducing from 1 January 2027.
+
 ### Breaking changes
 
-- **From 1 January 2027, export prices and costs only include GST if you're GST registered.** Ecotricity has told customers it should only have been adding GST to export payments for GST-registered customers, and from 2027 it will only do that for customers who have given it their GST number. **Include GST in export prices** is replaced by **I am GST-registered**, which starts off for everyone, as Ecotricity takes customers not to be registered. **If you're GST registered, turn it on in the options before 1 January 2027**; a repair notice reminds you, and you can ignore it if you're not. Export prices, the export cost statistic and the bill card include GST until the end of 2026 whatever it's set to, and from New Zealand midnight on 1 January 2027 only if it's on. Setup asks it for ICPs with an export register.
-- **Import prices and daily charges always include GST**, as your bill charges it. The **Include GST in import prices** option has been removed, and the time-of-use chart is always the GST-inclusive one.
+- **Export prices and costs only include GST if you're GST registered.** From 1 January 2027, Ecotricity's billing is changing so that GST on export payments only applies to GST-registered customers. Because of this, the **"Include GST in export prices"** config option has been replaced by **"I am GST-registered"**, which is off by default. If you are GST registered, turn it on in the options before 1 January 2027. The existing behaviour (GST always included on export) will remain effective until 1 January 2027 regardless of your configuration.
+- **Import prices and daily charges always include GST**, to match your bill. The **"Include GST in import prices"** option has been removed, and the time-of-use chart is always the GST-inclusive one.
 
 ### Improvements
 
-- Usage is now imported shortly after the Ecotricity portal takes in your meter data, rather than at whatever time Home Assistant last started, which could be most of a day later. The portal does this at about the same time each day, though it may differ between customers, so the integration learns your portal's usual time from the last 30 days and checks a few minutes after it. If the data is late, it checks again every 30 minutes for a few hours, then every 3 hours. ([#6](https://github.com/rhyskoedijk/ha-ecotricity-nz/issues/6))
+- Electricity usage data is now imported more promptly. The integration learns when your ICP usually receives meter updates in the Ecotricity Portal over the last 30 days and adjusts its check to run a few minutes after it. If the data is late, it checks again every 30 minutes for a few hours, then every 3 hours. ([#6](https://github.com/rhyskoedijk/ha-ecotricity-nz/issues/6))
+- If you open the integration's options before it has finished loading, you're now told to try again shortly, rather than shown a form without the plan populated.
 
 ### Bug fixes
 
-- The setup form's hint showed the ICP number with an "ICP" prefix, which the form doesn't accept. It now shows the number alone.
-- The Ecotricity portal sometimes refuses a correct login for a few minutes, and when it did, Home Assistant asked you to sign in again even though nothing was wrong. A rejected login is now retried every 30 minutes, and you're only asked to sign in again if the portal keeps rejecting it for three hours.
+- The Ecotricity Portal sometimes rejected a valid login, and when it did, Home Assistant asked you to sign in again even though nothing was wrong. To avoid this, a rejected login is now retried every 30 minutes, and you're only asked to sign in again if the portal keeps rejecting it for at least three hours.
 
 ## 0.5.0 (2026-11-15)
 
@@ -36,7 +38,7 @@
 
 ### Bug fixes
 
-- Export prices left GST out, but Ecotricity's bills charge GST on export credits whether or not the customer is GST-registered. Export prices now include GST, and a new **Include GST in export prices** option (on by default) turns it off; the existing option has been renamed to **Include GST in import prices**.
+- Export prices left GST out, but Ecotricity's bills charge GST on export credits whether or not the customer is GST registered. Export prices now include GST, and a new **Include GST in export prices** option (on by default) turns it off; the existing option has been renamed to **Include GST in import prices**.
 - Network prices and costs could be wrong when your Ecotricity plan is for a different network price category than your ICP is registered on, such as a low-user plan on a standard-user ICP. Ecotricity lists each plan with its own category's network rates, but the network charges your ICP's registered category until it's moved. The integration now prices with your ICP's category, a repair notice explains the difference, and the **Plan** sensor's `expected_network_price_category` and `actual_network_price_category` attributes show both price categories, with `network_price_category_change_required` true while they differ.
 - A login the Ecotricity portal rejects is now tried once more after 10 seconds before a repair notice is raised, which avoids false alarms when the portal has intermittent problems.
 - A usage series whose first readings arrived with a half-hour missing (such as export on a new solar install) skipped those readings for good once the portal filled the gap. They're now read again and imported.
